@@ -59,6 +59,7 @@ from .const import (
     SET_STOP_DELAY,
     SETTLE_TIME,
     SITE_DEFAULTS,
+    START_RETRY_INTERVAL,
     SUBENTRY_CAR,
     SWITCH_COMMAND_INTERVAL,
     UPDATE_INTERVAL,
@@ -393,7 +394,11 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
             car.last_amps_command = now
             if await self._call(car, "number", "set_value", {"entity_id": amps_entity, "value": amps}):
                 sent.append(f"set {amps} A")
-        if not state.charging and switch_allowed():
+        switch_state = self._state(switch)
+        start_pending = (switch_state is not None and switch_state.state == "on") or (
+            car.last_switch_command is not None and now - car.last_switch_command < START_RETRY_INTERVAL
+        )
+        if not state.charging and not start_pending:
             car.last_switch_command = now
             if await self._call(car, "switch", "turn_on", {"entity_id": switch}):
                 sent.append("start")

@@ -10,6 +10,8 @@ DOMAIN: Final = "tesla_solar_charger"
 UPDATE_INTERVAL: Final = timedelta(seconds=30)
 GRID_MAX_AGE: Final = timedelta(minutes=2)
 SWITCH_COMMAND_INTERVAL: Final = timedelta(minutes=1)
+# Fleet data can lag minutes behind a start command; don't repeat it sooner.
+START_RETRY_INTERVAL: Final = timedelta(minutes=5)
 SETTLE_TIME: Final = timedelta(seconds=25)
 SERVICE_TIMEOUT: Final = 60  # seconds; Tesla Fleet may need to wake the car
 

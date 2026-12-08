@@ -521,3 +521,26 @@ async def test_reason_sensor(hass: HomeAssistant, fleet_car: str) -> None:
     assert hass.states.get(reason).state == (
         "Not enough solar: surplus none (short by 1.1 kW), needs 4.1 kW to start at 6 A."
     )
+
+
+async def test_start_not_repeated_while_fleet_data_lags(
+    hass: HomeAssistant, fleet_car: str, freezer: FrozenDateTimeFactory
+) -> None:
+    set_site(hass, -2000)
+    entry = await setup_entry(hass, fleet_car)
+    turn_on = async_mock_service(hass, "switch", "turn_on")
+    async_mock_service(hass, "number", "set_value")
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": eid(hass, "select", "mode"), "option": "max"}, blocking=True
+    )
+    enable_control(entry)
+    await refresh(hass, entry)
+    assert len(turn_on) == 1
+    # The car still reports "stopped" (Fleet hasn't polled yet): don't spam starts.
+    freezer.tick(timedelta(minutes=3))
+    await refresh(hass, entry)
+    assert len(turn_on) == 1
+    # Still not charging after 5 minutes: try again.
+    freezer.tick(timedelta(minutes=3))
+    await refresh(hass, entry)
+    assert len(turn_on) == 2

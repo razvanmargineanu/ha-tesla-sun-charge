@@ -128,6 +128,7 @@ class _SettingMixin(RestoreNumber):
         self._attr_native_value = value
         self._store(value)
         self.async_write_ha_state()
+        await self.coordinator.async_request_refresh()
 
 
 class SiteNumber(SiteEntity, _SettingMixin):

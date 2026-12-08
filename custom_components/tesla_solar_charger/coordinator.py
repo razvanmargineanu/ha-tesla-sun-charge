@@ -9,10 +9,12 @@ import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
-from homeassistant.core import HomeAssistant, State
+from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.debounce import Debouncer
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
@@ -84,6 +86,12 @@ ENERGY_SOURCES = ("solar", "battery", "grid")
 
 UNKNOWN_STATES = ("unknown", "unavailable")
 
+REFRESH_COOLDOWN = 1.0  # seconds
+
+# Car entities whose change should be reflected right away (not grid power,
+# which changes every few seconds and is handled by the regular cycle).
+WATCHED_ROLES = (Role.PLUGGED_IN, Role.LOCATION, Role.SOC, Role.CHARGE_LIMIT, Role.CHARGING_STATE)
+
 # The Wall Connector's power above this means a car is charging.
 CHARGER_ACTIVE_W = 300.0
 
@@ -144,6 +152,8 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
             name=DOMAIN,
             update_interval=UPDATE_INTERVAL,
             always_update=True,
+            # Re-decide quickly after a setting or car change (default waits up to 10 s).
+            request_refresh_debouncer=Debouncer(hass, _LOGGER, cooldown=REFRESH_COOLDOWN, immediate=True),
         )
         self.controller = Controller()
         self.site_settings: dict[str, Any] = dict(SITE_DEFAULTS)
@@ -187,6 +197,21 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         """Called by per-car setting entities."""
         if car := self.cars.get(subentry_id):
             car.settings[key] = value
+
+    @callback
+    def async_watch_entities(self) -> CALLBACK_TYPE:
+        """Re-decide right away when a car or the charger changes. Returns the unsubscribe."""
+        watched = {car.mapping[role] for car in self.cars.values() for role in WATCHED_ROLES if role in car.mapping}
+        if vin_entity := self.config.get(CONF_CHARGER_VIN):
+            watched.add(vin_entity)
+
+        @callback
+        def _changed(event: Event[EventStateChangedData]) -> None:
+            old, new = event.data["old_state"], event.data["new_state"]
+            if old is None or new is None or old.state != new.state:
+                self.hass.async_create_task(self.async_request_refresh())
+
+        return async_track_state_change_event(self.hass, sorted(watched), _changed)
 
     def set_car_mode(self, subentry_id: str, mode: Mode) -> None:
         """Change a car's mode and tell the entities right away."""

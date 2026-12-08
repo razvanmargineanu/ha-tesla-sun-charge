@@ -12,6 +12,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -608,3 +609,45 @@ async def test_at_home(hass: HomeAssistant, fleet_car: str, location: str, wc_vi
     hass.states.async_set(CAR["location"], location)
     await refresh(hass, entry)
     assert next(iter(entry.runtime_data.data.cars.values())).state.at_home is expected
+
+
+async def test_setting_change_updates_status_right_away(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, -1000)
+    set_car(hass, soc=50, limit=90)
+    await setup_entry(hass, fleet_car)
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": eid(hass, "select", "mode"), "option": "auto"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    status = eid(hass, "sensor", "status")
+    assert hass.states.get(status).state == "not_enough_solar"
+    # Raise Min SoC above the car's level: status must change without waiting for the 30 s cycle.
+    car_min_soc = next(
+        e.entity_id
+        for e in er.async_get(hass).entities.values()
+        if e.platform == DOMAIN
+        and e.domain == "number"
+        and e.unique_id.endswith("_min_soc")
+        and "battery" not in e.unique_id
+    )
+    await hass.services.async_call("number", "set_value", {"entity_id": car_min_soc, "value": 60}, blocking=True)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))  # past the 1 s cooldown
+    await hass.async_block_till_done()
+    assert hass.states.get(status).state == "below_min_soc"
+
+
+async def test_car_change_updates_status_right_away(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, -1000)
+    set_car(hass, soc=58, limit=60)
+    await setup_entry(hass, fleet_car)
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": eid(hass, "select", "mode"), "option": "max"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    status = eid(hass, "sensor", "status")
+    assert hass.states.get(status).state == "charge_limit_reached"
+    # The user raises the car's charge limit in the Tesla app / Fleet entity.
+    hass.states.async_set(CAR["limit"], "90", {"unit_of_measurement": "%"})
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))  # past the 1 s cooldown
+    await hass.async_block_till_done()
+    assert hass.states.get(status).state == "max_mode"

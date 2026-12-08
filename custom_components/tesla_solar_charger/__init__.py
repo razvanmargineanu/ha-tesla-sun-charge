@@ -20,6 +20,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SolarChargerConfigEntry)
     # Entities restore their settings first; the loop starts afterwards.
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await coordinator.async_config_entry_first_refresh()
+    entry.async_on_unload(coordinator.async_watch_entities())
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     return True
 

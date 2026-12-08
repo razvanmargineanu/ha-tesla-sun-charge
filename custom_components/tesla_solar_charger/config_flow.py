@@ -1,0 +1,352 @@
+"""Setup assistant: site setup, options, and "Add car"."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    ConfigSubentryFlow,
+    OptionsFlow,
+    SubentryFlowResult,
+)
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.selector import (
+    BooleanSelector,
+    DeviceSelector,
+    DeviceSelectorConfig,
+    EntitySelector,
+    EntitySelectorConfig,
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
+    SelectSelector,
+    SelectSelectorConfig,
+)
+import voluptuous as vol
+
+from .car_mapping import (
+    SUPPORTED_PLATFORMS,
+    TESLA_FLEET,
+    RegistryEntry,
+    map_entities,
+    missing_roles,
+    vin_from_identifiers,
+)
+from .const import (
+    CONF_BATTERY_CAPACITY,
+    CONF_BATTERY_CHARGING_POSITIVE,
+    CONF_BATTERY_POWER,
+    CONF_BATTERY_SOC,
+    CONF_CAR_BATTERY_CAPACITY,
+    CONF_CHARGER_POWER,
+    CONF_CHARGER_VIN,
+    CONF_DEVICE_ID,
+    CONF_GRID_EXPORT_POSITIVE,
+    CONF_GRID_POWER,
+    CONF_MAX_AMPS,
+    CONF_MIN_AMPS,
+    CONF_PHASES,
+    CONF_PLATFORM,
+    CONF_PRIORITY,
+    CONF_PV_POWER,
+    CONF_VIN,
+    DEFAULT_MAX_AMPS,
+    DEFAULT_MIN_AMPS,
+    DEFAULT_PHASES,
+    DOMAIN,
+    MAX_AMPS_LIMIT,
+    SUBENTRY_CAR,
+)
+from .discovery import async_suggest
+
+POWER_SENSOR = EntitySelector(EntitySelectorConfig(domain="sensor"))
+ANY_SENSOR = EntitySelector(EntitySelectorConfig(domain="sensor"))
+
+
+def _current(hass: HomeAssistant, entity_id: str | None) -> str:
+    """Current state with unit, for showing next to a field."""
+    if not entity_id or (st := hass.states.get(entity_id)) is None:
+        return "-"
+    unit = st.attributes.get("unit_of_measurement") or ""
+    return f"{st.state} {unit}".strip()
+
+
+def _grid_schema() -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Required(CONF_GRID_POWER): POWER_SENSOR,
+            vol.Required(CONF_GRID_EXPORT_POSITIVE, default=False): BooleanSelector(),
+            vol.Optional(CONF_PV_POWER): POWER_SENSOR,
+        }
+    )
+
+
+def _battery_schema() -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Optional(CONF_BATTERY_POWER): POWER_SENSOR,
+            vol.Required(CONF_BATTERY_CHARGING_POSITIVE, default=True): BooleanSelector(),
+            vol.Optional(CONF_BATTERY_SOC): ANY_SENSOR,
+            vol.Optional(CONF_BATTERY_CAPACITY): NumberSelector(
+                NumberSelectorConfig(min=0, max=500, step=0.1, unit_of_measurement="kWh", mode=NumberSelectorMode.BOX)
+            ),
+        }
+    )
+
+
+def _charger_schema() -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Optional(CONF_CHARGER_POWER): POWER_SENSOR,
+            vol.Optional(CONF_CHARGER_VIN): ANY_SENSOR,
+        }
+    )
+
+
+def _validate(hass: HomeAssistant, data: dict[str, Any], keys: tuple[str, ...]) -> dict[str, str]:
+    errors = {}
+    for key in keys:
+        if (entity_id := data.get(key)) and hass.states.get(entity_id) is None:
+            errors[key] = "entity_not_found"
+    return errors
+
+
+def _grid_placeholders(hass: HomeAssistant, data: dict[str, Any]) -> dict[str, str]:
+    return {
+        "grid_now": _current(hass, data.get(CONF_GRID_POWER)),
+        "pv_now": _current(hass, data.get(CONF_PV_POWER)),
+    }
+
+
+def _battery_placeholders(hass: HomeAssistant, data: dict[str, Any]) -> dict[str, str]:
+    return {
+        "battery_now": _current(hass, data.get(CONF_BATTERY_POWER)),
+        "soc_now": _current(hass, data.get(CONF_BATTERY_SOC)),
+    }
+
+
+class SolarChargerConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Site setup in three steps: grid & solar, home battery, charger."""
+
+    VERSION = 1
+
+    def __init__(self) -> None:
+        self._data: dict[str, Any] = {}
+        self._suggested: dict[str, str] = {}
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> SolarChargerOptionsFlow:
+        return SolarChargerOptionsFlow()
+
+    @classmethod
+    @callback
+    def async_get_supported_subentry_types(cls, config_entry: ConfigEntry) -> dict[str, type[ConfigSubentryFlow]]:
+        return {SUBENTRY_CAR: CarSubentryFlow}
+
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        await self.async_set_unique_id(DOMAIN)
+        self._abort_if_unique_id_configured()
+        if not self._suggested:
+            self._suggested = await async_suggest(self.hass)
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = _validate(self.hass, user_input, (CONF_GRID_POWER, CONF_PV_POWER))
+            if not errors:
+                self._data.update(user_input)
+                return await self.async_step_battery()
+        values = user_input or self._suggested
+        return self.async_show_form(
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(_grid_schema(), values),
+            errors=errors,
+            description_placeholders=_grid_placeholders(self.hass, values),
+        )
+
+    async def async_step_battery(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = _validate(self.hass, user_input, (CONF_BATTERY_POWER, CONF_BATTERY_SOC))
+            if not errors:
+                self._data.update(user_input)
+                return await self.async_step_charger()
+        values = user_input or self._suggested
+        return self.async_show_form(
+            step_id="battery",
+            data_schema=self.add_suggested_values_to_schema(_battery_schema(), values),
+            errors=errors,
+            description_placeholders=_battery_placeholders(self.hass, values),
+        )
+
+    async def async_step_charger(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = _validate(self.hass, user_input, (CONF_CHARGER_POWER, CONF_CHARGER_VIN))
+            if not errors:
+                self._data.update(user_input)
+                return self.async_create_entry(title="Solar Charger", data=self._data)
+        values = user_input or self._suggested
+        return self.async_show_form(
+            step_id="charger",
+            data_schema=self.add_suggested_values_to_schema(_charger_schema(), values),
+            errors=errors,
+        )
+
+
+class SolarChargerOptionsFlow(OptionsFlow):
+    """Change the site setup later (Configure button)."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        current = {**self.config_entry.data, **self.config_entry.options}
+        schema = vol.Schema({**_grid_schema().schema, **_battery_schema().schema, **_charger_schema().schema})
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = _validate(
+                self.hass,
+                user_input,
+                (
+                    CONF_GRID_POWER,
+                    CONF_PV_POWER,
+                    CONF_BATTERY_POWER,
+                    CONF_BATTERY_SOC,
+                    CONF_CHARGER_POWER,
+                    CONF_CHARGER_VIN,
+                ),
+            )
+            if not errors:
+                return self.async_create_entry(data=user_input)
+        values = user_input or current
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(schema, values),
+            errors=errors,
+            description_placeholders={
+                **_grid_placeholders(self.hass, values),
+                **_battery_placeholders(self.hass, values),
+            },
+        )
+
+
+def _car_schema() -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Required(CONF_PRIORITY, default=1): NumberSelector(
+                NumberSelectorConfig(min=1, max=10, step=1, mode=NumberSelectorMode.BOX)
+            ),
+            vol.Required(CONF_MIN_AMPS, default=DEFAULT_MIN_AMPS): NumberSelector(
+                NumberSelectorConfig(
+                    min=1, max=MAX_AMPS_LIMIT, step=1, unit_of_measurement="A", mode=NumberSelectorMode.BOX
+                )
+            ),
+            vol.Required(CONF_MAX_AMPS, default=DEFAULT_MAX_AMPS): NumberSelector(
+                NumberSelectorConfig(
+                    min=1, max=MAX_AMPS_LIMIT, step=1, unit_of_measurement="A", mode=NumberSelectorMode.BOX
+                )
+            ),
+            vol.Required(CONF_PHASES, default=str(DEFAULT_PHASES)): SelectSelector(
+                SelectSelectorConfig(options=["1", "3"])
+            ),
+            vol.Optional(CONF_CAR_BATTERY_CAPACITY): NumberSelector(
+                NumberSelectorConfig(min=0, max=250, step=0.1, unit_of_measurement="kWh", mode=NumberSelectorMode.BOX)
+            ),
+        }
+    )
+
+
+def _clean_car(user_input: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
+    data = {
+        CONF_PRIORITY: int(user_input[CONF_PRIORITY]),
+        CONF_MIN_AMPS: int(user_input[CONF_MIN_AMPS]),
+        CONF_MAX_AMPS: int(user_input[CONF_MAX_AMPS]),
+        CONF_PHASES: int(user_input[CONF_PHASES]),
+    }
+    if user_input.get(CONF_CAR_BATTERY_CAPACITY):
+        data[CONF_CAR_BATTERY_CAPACITY] = float(user_input[CONF_CAR_BATTERY_CAPACITY])
+    errors = {}
+    if data[CONF_MIN_AMPS] > data[CONF_MAX_AMPS]:
+        errors[CONF_MIN_AMPS] = "min_above_max"
+    return data, errors
+
+
+class CarSubentryFlow(ConfigSubentryFlow):
+    """Add or reconfigure a car."""
+
+    def __init__(self) -> None:
+        self._car: dict[str, Any] = {}
+
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            device = dr.async_get(self.hass).async_get(user_input[CONF_DEVICE_ID])
+            platform = next(
+                (p for p in SUPPORTED_PLATFORMS if device and any(i[0] == p for i in device.identifiers)),
+                None,
+            )
+            if device is None or platform is None:
+                errors[CONF_DEVICE_ID] = "unsupported_device"
+            else:
+                ent_reg = er.async_get(self.hass)
+                entries = [
+                    RegistryEntry(e.entity_id, e.platform, e.translation_key, e.disabled)
+                    for e in er.async_entries_for_device(ent_reg, device.id, include_disabled_entities=True)
+                ]
+                mapping = map_entities(platform, entries)
+                vin = vin_from_identifiers(device.identifiers, platform)
+                if missing := missing_roles(mapping):
+                    errors[CONF_DEVICE_ID] = "missing_entities"
+                    self._missing = ", ".join(missing)
+                elif vin and any(s.unique_id == vin for s in self._get_entry().subentries.values()):
+                    return self.async_abort(reason="already_configured")
+                else:
+                    self._car = {
+                        CONF_DEVICE_ID: device.id,
+                        CONF_PLATFORM: platform,
+                        CONF_VIN: vin,
+                        "title": device.name_by_user or device.name or "Car",
+                    }
+                    return await self.async_step_settings()
+        return self.async_show_form(
+            step_id="user",
+            data_schema=vol.Schema(
+                {vol.Required(CONF_DEVICE_ID): DeviceSelector(DeviceSelectorConfig(integration=TESLA_FLEET))}
+            ),
+            errors=errors,
+            description_placeholders={"missing": getattr(self, "_missing", "")},
+        )
+
+    async def async_step_settings(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            data, errors = _clean_car(user_input)
+            if not errors:
+                title = self._car.pop("title")
+                return self.async_create_entry(
+                    title=title, data={**self._car, **data}, unique_id=self._car.get(CONF_VIN)
+                )
+        return self.async_show_form(
+            step_id="settings",
+            data_schema=_car_schema(),
+            errors=errors,
+            description_placeholders={"car": self._car.get("title", "")},
+        )
+
+    async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        subentry = self._get_reconfigure_subentry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            data, errors = _clean_car(user_input)
+            if not errors:
+                keep = {k: subentry.data[k] for k in (CONF_DEVICE_ID, CONF_PLATFORM, CONF_VIN) if k in subentry.data}
+                return self.async_update_and_abort(self._get_entry(), subentry, data={**keep, **data})
+        values = {**subentry.data, CONF_PHASES: str(subentry.data.get(CONF_PHASES, DEFAULT_PHASES))}
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(_car_schema(), user_input or values),
+            errors=errors,
+            description_placeholders={"car": subentry.title},
+        )

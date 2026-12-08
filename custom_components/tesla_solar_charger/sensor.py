@@ -1,0 +1,179 @@
+"""Status and power sensors."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from homeassistant.components.sensor import (
+    RestoreSensor,
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
+)
+from homeassistant.const import UnitOfElectricCurrent, UnitOfEnergy, UnitOfPower
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+
+from . import SolarChargerConfigEntry
+from .const import SET_CONTROL_ENABLED
+from .control import Action, Reason
+from .coordinator import ENERGY_SOURCES, CarRuntime, Snapshot, SolarChargerCoordinator
+from .entity import CarEntity, SiteEntity
+
+
+@dataclass(frozen=True, kw_only=True)
+class SitePowerDescription(SensorEntityDescription):
+    """A site power sensor."""
+
+    value_fn: Callable[[Snapshot], float | None]
+
+
+def _w(key: str, fn: Callable[[Snapshot], float | None], icon: str) -> SitePowerDescription:
+    return SitePowerDescription(
+        key=key,
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        suggested_display_precision=0,
+        icon=icon,
+        value_fn=fn,
+    )
+
+
+SITE_POWER = (
+    _w("available_power", lambda s: s.available_w, "mdi:solar-power-variant"),
+    _w("house_power", lambda s: s.split.house_w if s.split else None, "mdi:home-lightning-bolt"),
+    _w("car_power", lambda s: s.split.car_w if s.split else None, "mdi:car-electric"),
+    _w("car_power_solar", lambda s: s.split.solar_w if s.split else None, "mdi:solar-power"),
+    _w("car_power_battery", lambda s: s.split.battery_w if s.split else None, "mdi:home-battery"),
+    _w("car_power_grid", lambda s: s.split.grid_w if s.split else None, "mdi:transmission-tower"),
+)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: SolarChargerConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    coordinator = entry.runtime_data
+    async_add_entities(
+        [
+            *(SitePowerSensor(coordinator, d) for d in SITE_POWER),
+            *(CarEnergySensor(coordinator, src) for src in ENERGY_SOURCES),
+        ]
+    )
+    for car in coordinator.cars.values():
+        async_add_entities(
+            [CarStatusSensor(coordinator, car), CarTargetCurrentSensor(coordinator, car)],
+            config_subentry_id=car.subentry_id,
+        )
+
+
+class SitePowerSensor(SiteEntity, SensorEntity):
+    """Live power figure for the site."""
+
+    entity_description: SitePowerDescription
+
+    def __init__(self, coordinator: SolarChargerCoordinator, description: SitePowerDescription) -> None:
+        super().__init__(coordinator, description.key)
+        self.entity_description = description
+
+    @property
+    def native_value(self) -> float | None:
+        data = self.coordinator.data
+        return self.entity_description.value_fn(data) if data else None
+
+
+class CarEnergySensor(SiteEntity, RestoreSensor):
+    """Energy charged into cars from one source (solar / battery / grid)."""
+
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_suggested_display_precision = 2
+
+    def __init__(self, coordinator: SolarChargerCoordinator, source: str) -> None:
+        super().__init__(coordinator, f"car_energy_{source}")
+        self._source = source
+        self._attr_icon = {
+            "solar": "mdi:solar-power",
+            "battery": "mdi:home-battery",
+            "grid": "mdi:transmission-tower",
+        }[source]
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_sensor_data()
+        if last is not None and isinstance(last.native_value, int | float):
+            self.coordinator.energy_kwh[self._source] = max(
+                float(last.native_value), self.coordinator.energy_kwh[self._source]
+            )
+
+    @property
+    def native_value(self) -> float:
+        return round(self.coordinator.energy_kwh[self._source], 4)
+
+
+class CarStatusSensor(CarEntity, SensorEntity):
+    """What the controller wants for this car and why."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = [r.value for r in Reason]
+    _attr_icon = "mdi:information-outline"
+
+    def __init__(self, coordinator: SolarChargerCoordinator, car: CarRuntime) -> None:
+        super().__init__(coordinator, car, "status")
+
+    @property
+    def native_value(self) -> str | None:
+        snap = self.snapshot
+        return snap.decision.reason.value if snap else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        snap = self.snapshot
+        if snap is None:
+            return {}
+        control = bool(self.coordinator.site_settings.get(SET_CONTROL_ENABLED))
+        action = snap.decision.action
+        return {
+            "action": action.value,
+            "target_amps": snap.decision.amps if action == Action.CHARGE else 0,
+            "requested_amps": snap.requested_amps,
+            "control_enabled": control,
+            "dry_run": not control,
+            "last_command": snap.command,
+            "last_error": self.car.last_error,
+            "soc": snap.state.soc,
+            "charge_limit": snap.state.charge_limit,
+            "plugged_in": snap.state.plugged_in,
+            "at_home": snap.state.at_home,
+            "charging": snap.state.charging,
+            "actual_amps": snap.state.actual_amps,
+        }
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        self.async_write_ha_state()
+
+
+class CarTargetCurrentSensor(CarEntity, SensorEntity):
+    """The current the controller wants for this car (0 = not charging)."""
+
+    _attr_device_class = SensorDeviceClass.CURRENT
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfElectricCurrent.AMPERE
+    _attr_icon = "mdi:current-ac"
+
+    def __init__(self, coordinator: SolarChargerCoordinator, car: CarRuntime) -> None:
+        super().__init__(coordinator, car, "target_current")
+
+    @property
+    def native_value(self) -> int | None:
+        snap = self.snapshot
+        if snap is None:
+            return None
+        return snap.decision.amps if snap.decision.action == Action.CHARGE else 0

@@ -1,0 +1,416 @@
+"""Tests running the integration inside a test Home Assistant."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+from freezegun.api import FrozenDateTimeFactory
+from homeassistant import config_entries
+from homeassistant.config_entries import ConfigSubentryData
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+import pytest
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_mock_service,
+)
+
+from custom_components.tesla_solar_charger.const import (
+    CONF_BATTERY_CAPACITY,
+    CONF_BATTERY_CHARGING_POSITIVE,
+    CONF_BATTERY_POWER,
+    CONF_BATTERY_SOC,
+    CONF_CHARGER_POWER,
+    CONF_CHARGER_VIN,
+    CONF_DEVICE_ID,
+    CONF_GRID_EXPORT_POSITIVE,
+    CONF_GRID_POWER,
+    CONF_MAX_AMPS,
+    CONF_MIN_AMPS,
+    CONF_PHASES,
+    CONF_PLATFORM,
+    CONF_PRIORITY,
+    CONF_PV_POWER,
+    CONF_VIN,
+    DOMAIN,
+    SUBENTRY_CAR,
+)
+
+VIN = "5YJ3E1EA7KF000001"  # made-up
+OTHER_VIN = "5YJ3E1EA7KF000002"
+
+GRID = "sensor.meter_power"
+PV = "sensor.pv_power"
+BATTERY = "sensor.battery_power"
+SOC = "sensor.battery_soc"
+WC_POWER = "sensor.wc_power"
+WC_VIN = "sensor.wc_vin"
+
+CAR = {
+    "plugged": "binary_sensor.car_charge_cable",
+    "online": "binary_sensor.car_status",
+    "location": "device_tracker.car_location",
+    "soc": "sensor.car_battery_level",
+    "limit": "number.car_charge_limit",
+    "state": "sensor.car_charging",
+    "current": "sensor.car_charger_current",
+    "voltage": "sensor.car_charger_voltage",
+    "switch": "switch.car_charge",
+    "amps": "number.car_charge_current",
+}
+CAR_KEYS = {
+    "plugged": "charge_state_conn_charge_cable",
+    "online": "state",
+    "location": "location",
+    "soc": "charge_state_battery_level",
+    "limit": "charge_state_charge_limit_soc",
+    "state": "charge_state_charging_state",
+    "current": "charge_state_charger_actual_current",
+    "voltage": "charge_state_charger_voltage",
+    "switch": "charge_state_charging_state",
+    "amps": "charge_state_charge_current_request",
+}
+
+SITE_DATA = {
+    CONF_GRID_POWER: GRID,
+    CONF_GRID_EXPORT_POSITIVE: True,
+    CONF_PV_POWER: PV,
+    CONF_BATTERY_POWER: BATTERY,
+    CONF_BATTERY_CHARGING_POSITIVE: False,
+    CONF_BATTERY_SOC: SOC,
+    CONF_BATTERY_CAPACITY: 20,
+    CONF_CHARGER_POWER: WC_POWER,
+    CONF_CHARGER_VIN: WC_VIN,
+}
+
+
+def set_site(
+    hass: HomeAssistant,
+    grid_export_w: float,
+    pv_w: float = 0,
+    battery_w: float = 0,
+    soc: float = 50,
+    wc_kw: float = 0,
+    wc_vin: str = "unknown",
+) -> None:
+    """Site states as an inverter would report them (+export, -charging)."""
+    hass.states.async_set(GRID, str(grid_export_w), {"unit_of_measurement": "W"})
+    hass.states.async_set(PV, str(pv_w), {"unit_of_measurement": "W"})
+    hass.states.async_set(BATTERY, str(battery_w), {"unit_of_measurement": "W"})
+    hass.states.async_set(SOC, str(soc), {"unit_of_measurement": "%"})
+    hass.states.async_set(WC_POWER, str(wc_kw), {"unit_of_measurement": "kW"})
+    hass.states.async_set(WC_VIN, wc_vin)
+    hass.states.async_set("sun.sun", "above_horizon")
+
+
+def set_car(
+    hass: HomeAssistant, *, plugged=True, charging=False, soc=50, limit=80, amps_request=16, actual=0, home=True
+) -> None:
+    hass.states.async_set(CAR["plugged"], "on" if plugged else "off")
+    hass.states.async_set(CAR["online"], "on")
+    hass.states.async_set(CAR["location"], "home" if home else "not_home")
+    hass.states.async_set(CAR["soc"], str(soc), {"unit_of_measurement": "%"})
+    hass.states.async_set(CAR["limit"], str(limit), {"unit_of_measurement": "%"})
+    hass.states.async_set(CAR["state"], "charging" if charging else "stopped")
+    hass.states.async_set(CAR["current"], str(actual), {"unit_of_measurement": "A"})
+    hass.states.async_set(CAR["voltage"], "230" if charging else "1", {"unit_of_measurement": "V"})
+    hass.states.async_set(CAR["switch"], "on" if charging else "off")
+    hass.states.async_set(CAR["amps"], str(amps_request), {"unit_of_measurement": "A"})
+
+
+@pytest.fixture
+def fleet_car(hass: HomeAssistant) -> str:
+    """A Tesla Fleet car device with its entities in the registries. Returns device id."""
+    fleet_entry = MockConfigEntry(domain="tesla_fleet")
+    fleet_entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=fleet_entry.entry_id,
+        identifiers={("tesla_fleet", VIN)},
+        name="Test Car",
+        model="Model 3",
+    )
+    ent_reg = er.async_get(hass)
+    for role, entity_id in CAR.items():
+        domain, object_id = entity_id.split(".")
+        ent_reg.async_get_or_create(
+            domain,
+            "tesla_fleet",
+            f"{VIN}-{role}",
+            suggested_object_id=object_id,
+            device_id=device.id,
+            config_entry=fleet_entry,
+            translation_key=CAR_KEYS[role],
+        )
+    set_car(hass)
+    return device.id
+
+
+def car_subentry(device_id: str, **overrides) -> ConfigSubentryData:
+    data = {
+        CONF_DEVICE_ID: device_id,
+        CONF_PLATFORM: "tesla_fleet",
+        CONF_VIN: VIN,
+        CONF_PRIORITY: 1,
+        CONF_MIN_AMPS: 6,
+        CONF_MAX_AMPS: 16,
+        CONF_PHASES: 3,
+        **overrides,
+    }
+    return ConfigSubentryData(data=data, subentry_type=SUBENTRY_CAR, title="Test Car", unique_id=VIN)
+
+
+async def setup_entry(hass: HomeAssistant, device_id: str | None = None) -> MockConfigEntry:
+    subentries = [car_subentry(device_id)] if device_id else []
+    entry = MockConfigEntry(domain=DOMAIN, data=SITE_DATA, unique_id=DOMAIN, subentries_data=subentries)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+def eid(hass: HomeAssistant, platform: str, unique_suffix: str) -> str:
+    ent_reg = er.async_get(hass)
+    for e in ent_reg.entities.values():
+        if e.platform == DOMAIN and e.domain == platform and e.unique_id.endswith(f"_{unique_suffix}"):
+            return e.entity_id
+    raise AssertionError(f"no {platform} entity ending with {unique_suffix}")
+
+
+def enable_control(entry: MockConfigEntry) -> None:
+    """Turn control on without the switch service (tests mock switch.turn_on)."""
+    entry.runtime_data.set_site_setting("control_enabled", True)
+
+
+async def refresh(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+
+# ---------------------------------------------------------------- setup assistant
+
+
+async def test_setup_assistant_full_flow(hass: HomeAssistant) -> None:
+    set_site(hass, 0)
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "user"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_GRID_POWER: GRID, CONF_GRID_EXPORT_POSITIVE: True, CONF_PV_POWER: PV}
+    )
+    assert result["step_id"] == "battery"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_BATTERY_POWER: BATTERY,
+            CONF_BATTERY_CHARGING_POSITIVE: False,
+            CONF_BATTERY_SOC: SOC,
+            CONF_BATTERY_CAPACITY: 20,
+        },
+    )
+    assert result["step_id"] == "charger"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_CHARGER_POWER: WC_POWER, CONF_CHARGER_VIN: WC_VIN}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == SITE_DATA
+
+
+async def test_setup_assistant_rejects_missing_entity(hass: HomeAssistant) -> None:
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_GRID_POWER: "sensor.does_not_exist", CONF_GRID_EXPORT_POSITIVE: False}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_GRID_POWER: "entity_not_found"}
+
+
+async def test_setup_assistant_single_instance(hass: HomeAssistant) -> None:
+    MockConfigEntry(domain=DOMAIN, unique_id=DOMAIN, data=SITE_DATA).add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "already_configured"
+
+
+async def test_add_car(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, 0)
+    entry = await setup_entry(hass)
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, SUBENTRY_CAR), context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["step_id"] == "user"
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {CONF_DEVICE_ID: fleet_car})
+    assert result["step_id"] == "settings"
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_PRIORITY: 1, CONF_MIN_AMPS: 6, CONF_MAX_AMPS: 16, CONF_PHASES: "3"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    sub = next(iter(entry.subentries.values()))
+    assert sub.unique_id == VIN and sub.title == "Test Car"
+    assert sub.data[CONF_PHASES] == 3
+
+    # Adding the same car again is refused.
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, SUBENTRY_CAR), context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {CONF_DEVICE_ID: fleet_car})
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "already_configured"
+
+
+async def test_add_car_min_above_max(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, 0)
+    entry = await setup_entry(hass)
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, SUBENTRY_CAR), context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {CONF_DEVICE_ID: fleet_car})
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {CONF_PRIORITY: 1, CONF_MIN_AMPS: 20, CONF_MAX_AMPS: 16, CONF_PHASES: "3"}
+    )
+    assert result["errors"] == {CONF_MIN_AMPS: "min_above_max"}
+
+
+async def test_add_car_with_missing_entities(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, 0)
+    er.async_get(hass).async_update_entity(CAR["switch"], disabled_by=er.RegistryEntryDisabler.USER)
+    entry = await setup_entry(hass)
+    result = await hass.config_entries.subentries.async_init(
+        (entry.entry_id, SUBENTRY_CAR), context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {CONF_DEVICE_ID: fleet_car})
+    assert result["errors"] == {CONF_DEVICE_ID: "missing_entities"}
+
+
+# ---------------------------------------------------------------- control loop
+
+
+async def test_entities_and_safe_defaults(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, 0)
+    await setup_entry(hass, fleet_car)
+    assert hass.states.get(eid(hass, "switch", "control_enabled")).state == "off"
+    assert hass.states.get(eid(hass, "select", "mode")).state == "manual"
+    assert hass.states.get(eid(hass, "sensor", "status")).state == "mode_manual"
+
+
+async def test_control_switch(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, 0)
+    entry = await setup_entry(hass, fleet_car)
+    switch = eid(hass, "switch", "control_enabled")
+    await hass.services.async_call("switch", "turn_on", {"entity_id": switch}, blocking=True)
+    assert hass.states.get(switch).state == "on"
+    assert entry.runtime_data.site_settings["control_enabled"] is True
+    await hass.services.async_call("switch", "turn_off", {"entity_id": switch}, blocking=True)
+    assert entry.runtime_data.site_settings["control_enabled"] is False
+
+
+async def test_dry_run_sends_no_commands(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, 10000)
+    entry = await setup_entry(hass, fleet_car)
+    turn_on = async_mock_service(hass, "switch", "turn_on")
+    set_value = async_mock_service(hass, "number", "set_value")
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": eid(hass, "select", "mode"), "option": "max"}, blocking=True
+    )
+    await refresh(hass, entry)
+    status = hass.states.get(eid(hass, "sensor", "status"))
+    assert status.state == "max_mode"
+    assert status.attributes["dry_run"] is True
+    assert hass.states.get(eid(hass, "sensor", "target_current")).state == "16"
+    assert turn_on == [] and set_value == []
+
+
+async def test_max_mode_starts_charging(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, -2000)  # importing
+    set_car(hass, amps_request=10)
+    entry = await setup_entry(hass, fleet_car)
+    turn_on = async_mock_service(hass, "switch", "turn_on")
+    set_value = async_mock_service(hass, "number", "set_value")
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": eid(hass, "select", "mode"), "option": "max"}, blocking=True
+    )
+    enable_control(entry)
+    await refresh(hass, entry)
+    assert [c.data for c in set_value] == [{"entity_id": CAR["amps"], "value": 16}]
+    car_on = [c for c in turn_on if c.data["entity_id"] == CAR["switch"]]
+    assert len(car_on) == 1
+
+    # Rate limit: no second start within a minute.
+    await refresh(hass, entry)
+    assert len([c for c in turn_on if c.data["entity_id"] == CAR["switch"]]) == 1
+
+
+async def test_auto_mode_follows_solar(hass: HomeAssistant, fleet_car: str, freezer: FrozenDateTimeFactory) -> None:
+    set_site(hass, 1380, pv_w=8000)  # exporting 1380 W while charging 8 A
+    set_car(hass, charging=True, actual=8, amps_request=8)
+    entry = await setup_entry(hass, fleet_car)
+    set_value = async_mock_service(hass, "number", "set_value")
+    async_mock_service(hass, "switch", "turn_on")
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": eid(hass, "select", "mode"), "option": "auto"}, blocking=True
+    )
+    enable_control(entry)
+    await refresh(hass, entry)
+    assert set_value[-1].data == {"entity_id": CAR["amps"], "value": 10}
+    assert hass.states.get(eid(hass, "sensor", "status")).state == "solar"
+
+
+async def test_mode_off_stops_charging(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, 0)
+    set_car(hass, charging=True, actual=16)
+    entry = await setup_entry(hass, fleet_car)
+    turn_off = async_mock_service(hass, "switch", "turn_off")
+    enable_control(entry)
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": eid(hass, "select", "mode"), "option": "off"}, blocking=True
+    )
+    await refresh(hass, entry)
+    assert [c.data for c in turn_off if c.data["entity_id"] == CAR["switch"]] == [{"entity_id": CAR["switch"]}]
+
+
+async def test_other_car_on_charger_is_not_plugged(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, 10000, wc_vin=OTHER_VIN)
+    entry = await setup_entry(hass, fleet_car)
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": eid(hass, "select", "mode"), "option": "max"}, blocking=True
+    )
+    await refresh(hass, entry)
+    assert hass.states.get(eid(hass, "sensor", "status")).state == "not_plugged_in"
+
+
+async def test_power_split_and_energy(hass: HomeAssistant, fleet_car: str, freezer: FrozenDateTimeFactory) -> None:
+    # 3 kW solar, car 11 kW from the Wall Connector, house 1 kW, importing 9 kW.
+    set_site(hass, -9000, pv_w=3000, wc_kw=11)
+    entry = await setup_entry(hass, fleet_car)
+    assert float(hass.states.get(eid(hass, "sensor", "car_power_solar")).state) == 2000
+    assert float(hass.states.get(eid(hass, "sensor", "car_power_grid")).state) == 9000
+    assert float(hass.states.get(eid(hass, "sensor", "house_power")).state) == 1000
+
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    solar_kwh = float(hass.states.get(eid(hass, "sensor", "car_energy_solar")).state)
+    assert solar_kwh == pytest.approx(2000 * 30 / 3_600_000, abs=1e-4)
+    assert entry.runtime_data.energy_kwh["grid"] > 0
+
+
+async def test_settings_survive_restart(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, 0)
+    entry = await setup_entry(hass, fleet_car)
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": eid(hass, "select", "mode"), "option": "auto"}, blocking=True
+    )
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": eid(hass, "number", "power_buffer"), "value": 300}, blocking=True
+    )
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(eid(hass, "select", "mode")).state == "auto"
+    assert entry.runtime_data.site_settings["power_buffer"] == 300
+
+
+async def test_unload(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, 0)
+    entry = await setup_entry(hass, fleet_car)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert entry.state is config_entries.ConfigEntryState.NOT_LOADED

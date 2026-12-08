@@ -1,0 +1,14 @@
+{
+  "domain": "tesla_solar_charger",
+  "name": "Tesla Solar Charger",
+  "after_dependencies": ["energy", "sun", "tesla_fleet", "tesla_wall_connector"],
+  "codeowners": ["@razvanmargineanu"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/razvanmargineanu/tesla-solar-charger",
+  "integration_type": "hub",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/razvanmargineanu/tesla-solar-charger/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

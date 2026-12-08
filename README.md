@@ -1,5 +1,115 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# tesla solar charger
+# Tesla Solar Charger for Home Assistant
 
-Created in [T3 Code](https://t3.codes).
+A Home Assistant custom integration that charges your Tesla(s) from **surplus solar power**,
+taking your **home battery** and **house consumption** into account.
+
+It reads your inverter, battery and Wall Connector from Home Assistant and controls the car's
+charging current through the Tesla Fleet integration. Everything runs locally inside Home
+Assistant. No cloud service, account or subscription is involved beyond what your existing
+integrations already use.
+
+> **Status: early (v0.1).** Core solar charging works and is covered by tests. Scheduling,
+> forecasts and home battery control are on the [roadmap](docs/PLAN.md). Use at your own risk.
+
+## Features
+
+- **Setup assistant** that detects your grid, solar and battery sensors from the Energy dashboard
+  and shows live readings so you can check the sign of each value.
+- **Add car** button. Pick a car from the Tesla Fleet integration and its entities are found
+  automatically.
+- **Charge modes per car**: Off, Manual, Auto (solar) and Max, plus minimum and maximum SoC.
+- **Solar following**: adjusts the charging current every 30 seconds to the available surplus,
+  with start/stop delays, a power buffer, and the switch-on/off thresholds you'd expect.
+- **Home battery aware**: power going into the battery can go to the car instead. The battery
+  keeps a charging reserve below its minimum SoC and can optionally feed the cars during the day.
+- **Several cars on one Wall Connector**: the Wall Connector's VIN sensor tells which car is
+  plugged in, and priorities decide who goes first.
+- **Where the charge came from**: live power and energy counters for car charging from solar,
+  home battery and grid, recorded by HA for graphs.
+- **Safe by default**: control starts **off** (dry run). You see what it would do before it
+  sends anything to the car. Commands are rate-limited.
+
+## Requirements
+
+- Home Assistant 2025.8 or newer (developed on 2026.7).
+- A grid power sensor (your meter or inverter).
+- The [Tesla Fleet](https://www.home-assistant.io/integrations/tesla_fleet/) integration with
+  your car, and its virtual key added to the car so commands work.
+- Optional: solar power, home battery power and SoC, and the
+  [Tesla Wall Connector](https://www.home-assistant.io/integrations/tesla_wall_connector/)
+  integration.
+
+## Installation
+
+### HACS (recommended)
+
+1. HACS → ⋮ → **Custom repositories** → add this repository's URL, category **Integration**.
+2. Install **Tesla Solar Charger** and restart Home Assistant.
+
+### Manual
+
+Copy `custom_components/tesla_solar_charger` into your `config/custom_components/` folder and
+restart Home Assistant.
+
+## Setup
+
+1. **Settings → Devices & services → Add integration → Tesla Solar Charger.**
+2. Confirm the detected **grid and solar** sensors. Tick *Grid power is positive when exporting*
+   if your meter shows export as positive. The dialog shows the current readings to help.
+3. Confirm the **home battery** sensors and enter its usable capacity, or skip if you have none.
+4. Confirm the **charger** sensors (Wall Connector power and the plugged-in VIN sensor).
+5. On the integration page press **Add car**, pick your car, and check min/max current and phases.
+
+Then on the car's *Solar Charging* device:
+
+1. Set **Charge mode** to *Auto (solar)*.
+2. Watch **Status** and **Target current** for a while. They show what the integration would do
+   and why.
+3. When it looks right, turn on **Control cars** on the *Solar Charger* device.
+
+## Entities
+
+| Device | Entity | Purpose |
+|---|---|---|
+| Solar Charger | Control cars (switch) | Master switch; off = dry run |
+| | Power buffer, start/stop delay (numbers) | Tuning |
+| | Home battery minimum SoC, charging reserve, max discharge to cars, use home battery for cars during the day | Battery usage |
+| | Power available for cars, house consumption without cars, car charging power (+ from solar / home battery / grid) | Live power |
+| | Car energy from solar / home battery / grid | Energy counters (kWh) |
+| *Car* Solar Charging | Charge mode (select) | Off / Manual / Auto / Max |
+| | Minimum SoC, maximum SoC | Auto mode limits |
+| | Status, target current | What it does and why |
+
+## How it decides
+
+Every 30 seconds:
+
+1. Available power = grid export + what solar-controlled cars already draw + home battery
+   charging power − the battery's reserve (below its minimum SoC) − the power buffer.
+2. Cars are served by priority. Current = available power ÷ (voltage × phases), between the
+   car's minimum and maximum.
+3. A car starts once enough surplus has lasted the start delay, and stops once too little has
+   lasted the stop delay. Meanwhile it holds the minimum current.
+4. If grid data is missing or stale, the integration doesn't increase the current and
+   eventually stops solar charging. Max mode is not affected.
+
+See [docs/PLAN.md](docs/PLAN.md) for the full design and roadmap.
+
+## Development
+
+```bash
+uv venv -p 3.14 .venv
+uv pip install -p .venv "homeassistant==2026.7.3" pytest-homeassistant-custom-component ruff
+.venv/bin/python -m pytest
+.venv/bin/ruff check custom_components tests
+```
+
+## Credits and disclaimer
+
+Inspired by the feature set of [TeslaSolarCharger](https://github.com/pkuehnel/TeslaSolarCharger).
+This is an independent implementation, written from scratch, and contains no code from that
+project.
+
+Not affiliated with or endorsed by Tesla, Inc. "Tesla" is a trademark of Tesla, Inc.

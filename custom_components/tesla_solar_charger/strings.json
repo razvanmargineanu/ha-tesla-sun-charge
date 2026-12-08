@@ -1,0 +1,251 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Grid and solar",
+        "description": "Detected from your Energy dashboard where possible. Check the direction: right now the grid sensor reads **{grid_now}** and solar reads **{pv_now}**. At night without solar you are importing from the grid.",
+        "data": {
+          "grid_power": "Grid power sensor",
+          "grid_export_positive": "Grid power is positive when exporting",
+          "pv_power": "Solar (PV) power sensor"
+        },
+        "data_description": {
+          "grid_power": "Live power at the grid connection (your meter).",
+          "grid_export_positive": "Tick this if the sensor shows a positive value while you send power to the grid. Most meters show import as positive.",
+          "pv_power": "Optional. Total live solar production; used for house consumption and the charging split."
+        }
+      },
+      "battery": {
+        "title": "Home battery",
+        "description": "Right now the battery power reads **{battery_now}** and its level **{soc_now}**.",
+        "data": {
+          "battery_power": "Home battery power sensor",
+          "battery_charging_positive": "Battery power is positive while charging",
+          "battery_soc": "Home battery state of charge sensor",
+          "battery_capacity": "Usable battery capacity"
+        },
+        "data_description": {
+          "battery_power": "Optional. Leave empty if you have no home battery.",
+          "battery_charging_positive": "Untick this if the sensor shows a negative value while the battery charges.",
+          "battery_soc": "Battery level in %.",
+          "battery_capacity": "Usable energy of the home battery. Enter it by hand if the inverter reports a wrong value."
+        }
+      },
+      "charger": {
+        "title": "Charger",
+        "description": "Optional sensors from your wallbox. Afterwards, use **Add car** on the integration page.",
+        "data": {
+          "charger_power": "Charger power sensor",
+          "charger_vin": "Plugged-in car VIN sensor"
+        },
+        "data_description": {
+          "charger_power": "Optional. Measured power of the wallbox (e.g. Wall Connector total power). More accurate than the car's own value.",
+          "charger_vin": "Optional. Sensor with the VIN of the car currently on the Wall Connector (Tesla Fleet). Lets the integration know which car is plugged in."
+        }
+      }
+    },
+    "error": {
+      "entity_not_found": "This entity does not exist."
+    },
+    "abort": {
+      "already_configured": "Tesla Solar Charger is already set up. Use Configure to change it."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Site setup",
+        "description": "Grid now **{grid_now}**, solar **{pv_now}**, battery **{battery_now}** at **{soc_now}**.",
+        "data": {
+          "grid_power": "Grid power sensor",
+          "grid_export_positive": "Grid power is positive when exporting",
+          "pv_power": "Solar (PV) power sensor",
+          "battery_power": "Home battery power sensor",
+          "battery_charging_positive": "Battery power is positive while charging",
+          "battery_soc": "Home battery state of charge sensor",
+          "battery_capacity": "Usable battery capacity",
+          "charger_power": "Charger power sensor",
+          "charger_vin": "Plugged-in car VIN sensor"
+        },
+        "data_description": {
+          "grid_power": "Live power at the grid connection (your meter).",
+          "grid_export_positive": "Tick this if the sensor shows a positive value while you send power to the grid. Most meters show import as positive.",
+          "pv_power": "Optional. Total live solar production; used for house consumption and the charging split.",
+          "battery_power": "Optional. Leave empty if you have no home battery.",
+          "battery_charging_positive": "Untick this if the sensor shows a negative value while the battery charges.",
+          "battery_soc": "Battery level in %.",
+          "battery_capacity": "Usable energy of the home battery. Enter it by hand if the inverter reports a wrong value.",
+          "charger_power": "Optional. Measured power of the wallbox (e.g. Wall Connector total power). More accurate than the car's own value.",
+          "charger_vin": "Optional. Sensor with the VIN of the car currently on the Wall Connector (Tesla Fleet). Lets the integration know which car is plugged in."
+        }
+      }
+    },
+    "error": {
+      "entity_not_found": "This entity does not exist."
+    }
+  },
+  "config_subentries": {
+    "car": {
+      "entry_type": "Car",
+      "initiate_flow": {
+        "user": "Add car",
+        "reconfigure": "Change car settings"
+      },
+      "step": {
+        "user": {
+          "title": "Add car",
+          "description": "Pick your car. Its entities are found automatically.",
+          "data": {
+            "device_id": "Car"
+          },
+          "data_description": {
+            "device_id": "A car from the Tesla Fleet integration."
+          }
+        },
+        "settings": {
+          "title": "{car}",
+          "description": "Charging limits for {car}.",
+          "data": {
+            "priority": "Priority",
+            "min_amps": "Minimum current",
+            "max_amps": "Maximum current",
+            "phases": "Phases",
+            "car_battery_capacity": "Usable battery capacity"
+          },
+          "data_description": {
+            "priority": "1 is served first when several cars charge at the same time.",
+            "min_amps": "Lowest current the car charges with (usually 6 A).",
+            "max_amps": "Highest current allowed (car, wallbox and wiring limit).",
+            "phases": "Phases the wallbox supplies (3 for a three-phase Wall Connector).",
+            "car_battery_capacity": "Optional. Used later for charging targets."
+          }
+        },
+        "reconfigure": {
+          "title": "{car}",
+          "description": "Charging limits for {car}.",
+          "data": {
+            "priority": "Priority",
+            "min_amps": "Minimum current",
+            "max_amps": "Maximum current",
+            "phases": "Phases",
+            "car_battery_capacity": "Usable battery capacity"
+          },
+          "data_description": {
+            "priority": "1 is served first when several cars charge at the same time.",
+            "min_amps": "Lowest current the car charges with (usually 6 A).",
+            "max_amps": "Highest current allowed (car, wallbox and wiring limit).",
+            "phases": "Phases the wallbox supplies (3 for a three-phase Wall Connector).",
+            "car_battery_capacity": "Optional. Used later for charging targets."
+          }
+        }
+      },
+      "error": {
+        "unsupported_device": "This device is not a supported car.",
+        "missing_entities": "Some required entities of this car are missing or disabled: {missing}",
+        "min_above_max": "Minimum current must not be above maximum current."
+      },
+      "abort": {
+        "already_configured": "This car is already added.",
+        "reconfigure_successful": "Car settings saved."
+      }
+    }
+  },
+  "entity": {
+    "select": {
+      "mode": {
+        "name": "Charge mode",
+        "state": {
+          "off": "Off",
+          "manual": "Manual",
+          "auto": "Auto (solar)",
+          "max": "Max power"
+        }
+      }
+    },
+    "number": {
+      "power_buffer": {
+        "name": "Power buffer"
+      },
+      "battery_min_soc": {
+        "name": "Home battery minimum SoC"
+      },
+      "battery_reserve_power": {
+        "name": "Home battery charging reserve"
+      },
+      "battery_max_discharge_power": {
+        "name": "Home battery max discharge to cars"
+      },
+      "start_delay": {
+        "name": "Start delay"
+      },
+      "stop_delay": {
+        "name": "Stop delay"
+      },
+      "min_soc": {
+        "name": "Minimum SoC"
+      },
+      "max_soc": {
+        "name": "Maximum SoC"
+      }
+    },
+    "switch": {
+      "control_enabled": {
+        "name": "Control cars"
+      },
+      "battery_discharge_to_cars": {
+        "name": "Use home battery for cars during the day"
+      }
+    },
+    "sensor": {
+      "available_power": {
+        "name": "Power available for cars"
+      },
+      "house_power": {
+        "name": "House consumption without cars"
+      },
+      "car_power": {
+        "name": "Car charging power"
+      },
+      "car_power_solar": {
+        "name": "Car charging from solar"
+      },
+      "car_power_battery": {
+        "name": "Car charging from home battery"
+      },
+      "car_power_grid": {
+        "name": "Car charging from grid"
+      },
+      "car_energy_solar": {
+        "name": "Car energy from solar"
+      },
+      "car_energy_battery": {
+        "name": "Car energy from home battery"
+      },
+      "car_energy_grid": {
+        "name": "Car energy from grid"
+      },
+      "target_current": {
+        "name": "Target current"
+      },
+      "status": {
+        "name": "Status",
+        "state": {
+          "mode_off": "Off",
+          "mode_manual": "Manual (not controlled)",
+          "not_home": "Not at home",
+          "not_plugged_in": "Not plugged in",
+          "charge_limit_reached": "Charge limit reached",
+          "max_mode": "Charging at max power",
+          "below_min_soc": "Below minimum SoC, charging at max power",
+          "max_soc_reached": "Maximum SoC reached",
+          "solar": "Charging from solar",
+          "holding_minimum": "Holding minimum current",
+          "waiting_to_stop": "Not enough solar, waiting to stop",
+          "waiting_to_start": "Enough solar, waiting to start",
+          "not_enough_solar": "Not enough solar",
+          "grid_data_unavailable": "Grid data unavailable"
+        }
+      }
+    }
+  }
+}

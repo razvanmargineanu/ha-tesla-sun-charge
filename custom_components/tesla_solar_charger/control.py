@@ -1,0 +1,343 @@
+"""Real-time charging decisions.
+
+Pure logic: no Home Assistant imports, no I/O, no clock. The caller passes the
+current time, the site readings, the settings and every car's state, and gets
+back what each car should do. Keeping it pure makes it fully unit-testable.
+
+Sign conventions used here (the HA layer converts to these):
+- grid_w: positive = importing from the grid, negative = exporting.
+- battery_w: positive = home battery charging, negative = discharging.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from enum import StrEnum
+import math
+
+DEFAULT_VOLTAGE = 230.0
+MIN_PLAUSIBLE_VOLTAGE = 70.0
+CHARGE_LIMIT_HYSTERESIS = 3  # percentage points below the car's own limit
+DAYTIME_DISCHARGE_START_MARGIN = 10  # SoC points above min SoC to start
+
+
+class Mode(StrEnum):
+    """Charging mode of a car."""
+
+    OFF = "off"  # never charge; stop if charging
+    MANUAL = "manual"  # hands off
+    AUTO = "auto"  # solar surplus + min/max SoC
+    MAX = "max"  # maximum current now
+
+
+class Action(StrEnum):
+    """What the caller should do with a car."""
+
+    NONE = "none"  # leave as is
+    CHARGE = "charge"  # charge with Decision.amps
+    STOP = "stop"  # stop charging
+
+
+class Reason(StrEnum):
+    """Why a decision was made (shown to the user)."""
+
+    MODE_OFF = "mode_off"
+    MODE_MANUAL = "mode_manual"
+    NOT_HOME = "not_home"
+    NOT_PLUGGED_IN = "not_plugged_in"
+    CHARGE_LIMIT_REACHED = "charge_limit_reached"
+    MAX_MODE = "max_mode"
+    BELOW_MIN_SOC = "below_min_soc"
+    MAX_SOC_REACHED = "max_soc_reached"
+    SOLAR = "solar"
+    HOLDING_MINIMUM = "holding_minimum"
+    WAITING_TO_STOP = "waiting_to_stop"
+    WAITING_TO_START = "waiting_to_start"
+    NOT_ENOUGH_SOLAR = "not_enough_solar"
+    GRID_DATA_UNAVAILABLE = "grid_data_unavailable"
+
+
+@dataclass(frozen=True)
+class SiteState:
+    """Household readings. None means unknown or stale."""
+
+    grid_w: float | None
+    battery_w: float | None = None
+    battery_soc: float | None = None
+    is_daytime: bool = False
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Site-wide tuning values."""
+
+    buffer_w: float = 0.0
+    battery_min_soc: float = 0.0
+    battery_reserve_w: float = 0.0
+    battery_discharge_to_cars: bool = False
+    battery_max_discharge_w: float = 0.0
+    start_delay: timedelta = timedelta(minutes=5)
+    stop_delay: timedelta = timedelta(minutes=5)
+
+
+@dataclass(frozen=True)
+class CarState:
+    """The controller's view of one car."""
+
+    car_id: str
+    mode: Mode = Mode.MANUAL
+    priority: int = 1  # lower number = served first
+    min_soc: float = 0.0
+    max_soc: float = 100.0
+    min_amps: int = 6
+    max_amps: int = 16
+    phases: int = 3
+    switch_on_amps: int | None = None  # default: min_amps
+    switch_off_amps: int | None = None  # default: min_amps
+
+    at_home: bool = False
+    plugged_in: bool = False
+    charging: bool = False
+    soc: float | None = None
+    charge_limit: float | None = None
+    actual_amps: float = 0.0
+    voltage: float | None = None  # measured; implausible values are ignored
+
+    @property
+    def effective_voltage(self) -> float:
+        """Measured voltage if plausible, otherwise the default."""
+        if self.voltage is not None and self.voltage > MIN_PLAUSIBLE_VOLTAGE:
+            return self.voltage
+        return DEFAULT_VOLTAGE
+
+    @property
+    def watts_per_amp(self) -> float:
+        """Charging power for one amp."""
+        return self.effective_voltage * max(self.phases, 1)
+
+    @property
+    def power_w(self) -> float:
+        """Approximate power the car draws now."""
+        return self.actual_amps * self.watts_per_amp if self.charging else 0.0
+
+
+@dataclass(frozen=True)
+class Decision:
+    """Desired state for one car."""
+
+    car_id: str
+    action: Action
+    reason: Reason
+    amps: int = 0
+
+
+@dataclass
+class _Timers:
+    enough_since: datetime | None = None
+    too_little_since: datetime | None = None
+
+
+@dataclass
+class Result:
+    """Output of one control cycle."""
+
+    available_w: float | None
+    decisions: list[Decision]
+    battery_discharge_active: bool
+
+
+def solar_controlled(car: CarState) -> bool:
+    """True if the car's current follows the solar surplus."""
+    if car.mode != Mode.AUTO:
+        return False
+    return car.soc is None or car.soc >= car.min_soc
+
+
+def available_power(
+    site: SiteState,
+    cars: list[CarState],
+    settings: Settings,
+    battery_discharge_active: bool = False,
+) -> float | None:
+    """Power that may be handed to solar-controlled cars, or None if unknown."""
+    if site.grid_w is None:
+        return None
+    avail = -site.grid_w
+    avail += sum(c.power_w for c in cars if c.charging and solar_controlled(c))
+    if site.battery_w is not None:
+        # Power going into the battery may go to the car instead; power
+        # coming out of it must not be counted for the car.
+        avail += site.battery_w
+        if site.battery_soc is not None and site.battery_soc < settings.battery_min_soc:
+            avail -= settings.battery_reserve_w
+        if battery_discharge_active:
+            avail += settings.battery_max_discharge_w
+    return avail - settings.buffer_w
+
+
+class Controller:
+    """Keeps the hysteresis state between cycles."""
+
+    def __init__(self) -> None:
+        self._timers: dict[str, _Timers] = {}
+        self._battery_discharge_active = False
+
+    def _update_battery_discharge(self, site: SiteState, settings: Settings) -> bool:
+        """Daytime discharge: on above min+10, off at min SoC, never at night."""
+        if (
+            not settings.battery_discharge_to_cars
+            or not site.is_daytime
+            or site.battery_soc is None
+            or settings.battery_max_discharge_w <= 0
+        ) or site.battery_soc <= settings.battery_min_soc:
+            self._battery_discharge_active = False
+        elif site.battery_soc > settings.battery_min_soc + DAYTIME_DISCHARGE_START_MARGIN:
+            self._battery_discharge_active = True
+        return self._battery_discharge_active
+
+    def decide(
+        self,
+        now: datetime,
+        site: SiteState,
+        cars: list[CarState],
+        settings: Settings,
+    ) -> Result:
+        """Compute the desired state of every car."""
+        discharge = self._update_battery_discharge(site, settings)
+        avail = available_power(site, cars, settings, discharge)
+
+        order = sorted(cars, key=lambda c: (c.priority, not c.charging, c.car_id))
+        by_id: dict[str, Decision] = {}
+        remaining = avail
+        for car in order:
+            timers = self._timers.setdefault(car.car_id, _Timers())
+            decision, used = self._decide_car(now, car, remaining, settings, timers)
+            if remaining is not None:
+                remaining -= used
+            by_id[car.car_id] = decision
+
+        # Forget timers of cars that no longer exist.
+        for car_id in list(self._timers):
+            if car_id not in by_id:
+                del self._timers[car_id]
+
+        return Result(
+            available_w=avail,
+            decisions=[by_id[c.car_id] for c in cars],
+            battery_discharge_active=discharge,
+        )
+
+    def _decide_car(
+        self,
+        now: datetime,
+        car: CarState,
+        avail: float | None,
+        settings: Settings,
+        timers: _Timers,
+    ) -> tuple[Decision, float]:
+        """Decide one car. Returns the decision and the power it claims."""
+
+        def done(action: Action, reason: Reason, amps: int = 0) -> tuple[Decision, float]:
+            if action != Action.CHARGE or not solar_controlled(car):
+                timers.enough_since = None
+                timers.too_little_since = None
+            return Decision(car.car_id, action, reason, amps), 0.0
+
+        if car.mode == Mode.MANUAL:
+            return done(Action.NONE, Reason.MODE_MANUAL)
+        if car.mode == Mode.OFF:
+            action = Action.STOP if car.charging else Action.NONE
+            return done(action, Reason.MODE_OFF)
+        if not car.at_home:
+            return done(Action.NONE, Reason.NOT_HOME)
+        if not car.plugged_in:
+            return done(Action.NONE, Reason.NOT_PLUGGED_IN)
+        if (
+            not car.charging
+            and car.soc is not None
+            and car.charge_limit is not None
+            and car.soc > car.charge_limit - CHARGE_LIMIT_HYSTERESIS
+        ):
+            return done(Action.NONE, Reason.CHARGE_LIMIT_REACHED)
+
+        if car.mode == Mode.MAX:
+            return done(Action.CHARGE, Reason.MAX_MODE, car.max_amps)
+
+        # Mode.AUTO
+        if car.soc is not None and car.soc < car.min_soc:
+            return done(Action.CHARGE, Reason.BELOW_MIN_SOC, car.max_amps)
+        if car.soc is not None and car.soc >= car.max_soc:
+            action = Action.STOP if car.charging else Action.NONE
+            return done(action, Reason.MAX_SOC_REACHED)
+        return self._decide_solar(now, car, avail, settings, timers)
+
+    def _decide_solar(
+        self,
+        now: datetime,
+        car: CarState,
+        avail: float | None,
+        settings: Settings,
+        timers: _Timers,
+    ) -> tuple[Decision, float]:
+        wpa = car.watts_per_amp
+        on_w = (car.switch_on_amps or car.min_amps) * wpa
+        off_w = (car.switch_off_amps or car.min_amps) * wpa
+        min_w = car.min_amps * wpa
+
+        if car.charging:
+            timers.enough_since = None
+            if avail is not None:
+                amps = min(math.floor(avail / wpa), car.max_amps)
+                if amps >= car.min_amps:
+                    timers.too_little_since = None
+                    return Decision(car.car_id, Action.CHARGE, Reason.SOLAR, amps), amps * wpa
+                if avail >= off_w:
+                    # Switch-off current below minimum: keep minimum while
+                    # the surplus still covers the switch-off current.
+                    timers.too_little_since = None
+                    return (
+                        Decision(car.car_id, Action.CHARGE, Reason.HOLDING_MINIMUM, car.min_amps),
+                        min_w,
+                    )
+            if timers.too_little_since is None:
+                timers.too_little_since = now
+            if now - timers.too_little_since >= settings.stop_delay:
+                timers.too_little_since = None
+                reason = Reason.GRID_DATA_UNAVAILABLE if avail is None else Reason.NOT_ENOUGH_SOLAR
+                return Decision(car.car_id, Action.STOP, reason), 0.0
+            return (
+                Decision(car.car_id, Action.CHARGE, Reason.WAITING_TO_STOP, car.min_amps),
+                min_w,
+            )
+
+        timers.too_little_since = None
+        if avail is None:
+            timers.enough_since = None
+            return Decision(car.car_id, Action.NONE, Reason.GRID_DATA_UNAVAILABLE), 0.0
+        if avail < on_w or avail < min_w:
+            timers.enough_since = None
+            return Decision(car.car_id, Action.NONE, Reason.NOT_ENOUGH_SOLAR), 0.0
+        if timers.enough_since is None:
+            timers.enough_since = now
+        if now - timers.enough_since < settings.start_delay:
+            # Reserve the power so lower-priority cars don't take it meanwhile.
+            return Decision(car.car_id, Action.NONE, Reason.WAITING_TO_START), min_w
+        timers.enough_since = None
+        amps = min(math.floor(avail / wpa), car.max_amps)
+        return Decision(car.car_id, Action.CHARGE, Reason.SOLAR, amps), amps * wpa
+
+
+__all__ = [
+    "Action",
+    "CarState",
+    "Controller",
+    "Decision",
+    "Mode",
+    "Reason",
+    "Result",
+    "Settings",
+    "SiteState",
+    "available_power",
+    "solar_controlled",
+]

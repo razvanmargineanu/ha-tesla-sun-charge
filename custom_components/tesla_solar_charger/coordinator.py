@@ -1,0 +1,355 @@
+"""The control loop: read → decide → act, every 30 seconds."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+import logging
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+from homeassistant.core import HomeAssistant, State
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util import dt as dt_util
+
+from .car_mapping import (
+    CHARGING_STATES,
+    RegistryEntry,
+    Role,
+    is_vin,
+    map_entities,
+)
+from .const import (
+    CAR_DEFAULTS,
+    CONF_BATTERY_CHARGING_POSITIVE,
+    CONF_BATTERY_POWER,
+    CONF_BATTERY_SOC,
+    CONF_CHARGER_POWER,
+    CONF_CHARGER_VIN,
+    CONF_DEVICE_ID,
+    CONF_GRID_EXPORT_POSITIVE,
+    CONF_GRID_POWER,
+    CONF_MAX_AMPS,
+    CONF_MIN_AMPS,
+    CONF_PHASES,
+    CONF_PLATFORM,
+    CONF_PRIORITY,
+    CONF_PV_POWER,
+    CONF_VIN,
+    DEFAULT_MAX_AMPS,
+    DEFAULT_MIN_AMPS,
+    DEFAULT_PHASES,
+    DOMAIN,
+    GRID_MAX_AGE,
+    SERVICE_TIMEOUT,
+    SET_BATTERY_DISCHARGE,
+    SET_BATTERY_MAX_DISCHARGE,
+    SET_BATTERY_MIN_SOC,
+    SET_BATTERY_RESERVE,
+    SET_BUFFER,
+    SET_CONTROL_ENABLED,
+    SET_MAX_SOC,
+    SET_MIN_SOC,
+    SET_MODE,
+    SET_START_DELAY,
+    SET_STOP_DELAY,
+    SETTLE_TIME,
+    SITE_DEFAULTS,
+    SUBENTRY_CAR,
+    SWITCH_COMMAND_INTERVAL,
+    UPDATE_INTERVAL,
+)
+from .control import Action, CarState, Controller, Decision, Mode, Settings, SiteState
+from .energy import PowerSplit, energy_kwh, split_car_power
+from .sources import Kind, ValueSource, parse_bool, resolve
+
+_LOGGER = logging.getLogger(__name__)
+
+ENERGY_SOURCES = ("solar", "battery", "grid")
+
+
+@dataclass
+class CarRuntime:
+    """Per-car state kept between cycles."""
+
+    subentry_id: str
+    title: str
+    vin: str | None
+    mapping: dict[Role, str]
+    settings: dict[str, Any]
+    last_switch_command: datetime | None = None
+    last_amps_command: datetime | None = None
+    last_error: str | None = None
+
+
+@dataclass
+class CarSnapshot:
+    """What the entities show for one car."""
+
+    state: CarState
+    decision: Decision
+    requested_amps: float | None
+    command: str | None  # last command sent this cycle, if any
+
+
+@dataclass
+class Snapshot:
+    """Result of one cycle, shown by the entities."""
+
+    available_w: float | None = None
+    battery_discharge_active: bool = False
+    split: PowerSplit | None = None
+    cars: dict[str, CarSnapshot] = field(default_factory=dict)
+
+
+class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
+    """Runs the control loop."""
+
+    config_entry: ConfigEntry
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=entry,
+            name=DOMAIN,
+            update_interval=UPDATE_INTERVAL,
+            always_update=True,
+        )
+        self.controller = Controller()
+        self.site_settings: dict[str, Any] = dict(SITE_DEFAULTS)
+        self.energy_kwh: dict[str, float] = dict.fromkeys(ENERGY_SOURCES, 0.0)
+        self._last_cycle: datetime | None = None
+        self.cars: dict[str, CarRuntime] = {}
+        for subentry in entry.subentries.values():
+            if subentry.subentry_type == SUBENTRY_CAR:
+                self.cars[subentry.subentry_id] = self._car_runtime(subentry)
+
+    # ------------------------------------------------------------------ config
+
+    @property
+    def config(self) -> dict[str, Any]:
+        """Site configuration (options override initial data)."""
+        return {**self.config_entry.data, **self.config_entry.options}
+
+    def _car_runtime(self, subentry: ConfigSubentry) -> CarRuntime:
+        platform = subentry.data.get(CONF_PLATFORM, "tesla_fleet")
+        ent_reg = er.async_get(self.hass)
+        entries = [
+            RegistryEntry(e.entity_id, e.platform, e.translation_key, e.disabled)
+            for e in er.async_entries_for_device(ent_reg, subentry.data[CONF_DEVICE_ID], include_disabled_entities=True)
+        ]
+        mapping = map_entities(platform, entries)
+        if not dr.async_get(self.hass).async_get(subentry.data[CONF_DEVICE_ID]):
+            _LOGGER.warning("Device for car %s no longer exists", subentry.title)
+        return CarRuntime(
+            subentry_id=subentry.subentry_id,
+            title=subentry.title,
+            vin=subentry.data.get(CONF_VIN),
+            mapping=mapping,
+            settings=dict(CAR_DEFAULTS),
+        )
+
+    def set_site_setting(self, key: str, value: Any) -> None:
+        """Called by setting entities."""
+        self.site_settings[key] = value
+
+    def set_car_setting(self, subentry_id: str, key: str, value: Any) -> None:
+        """Called by per-car setting entities."""
+        if car := self.cars.get(subentry_id):
+            car.settings[key] = value
+
+    # ------------------------------------------------------------------ reading
+
+    def _state(self, entity_id: str | None) -> State | None:
+        return self.hass.states.get(entity_id) if entity_id else None
+
+    def _read(self, source: ValueSource, kind: Kind, now: datetime, max_age: timedelta | None = None) -> float | None:
+        if not source.configured:
+            return None
+        st = self._state(source.entity_id)
+        if st is None:
+            return resolve(source, kind, None, None)
+        last = max(st.last_updated, getattr(st, "last_reported", st.last_updated))
+        return resolve(source, kind, st.state, st.attributes.get("unit_of_measurement"), now - last, max_age)
+
+    def _read_site(self, now: datetime) -> tuple[SiteState, float | None]:
+        cfg = self.config
+        grid = self._read(
+            ValueSource(cfg.get(CONF_GRID_POWER), invert=cfg.get(CONF_GRID_EXPORT_POSITIVE, False)),
+            Kind.POWER,
+            now,
+            GRID_MAX_AGE,
+        )
+        battery_w = self._read(
+            ValueSource(
+                cfg.get(CONF_BATTERY_POWER),
+                invert=not cfg.get(CONF_BATTERY_CHARGING_POSITIVE, True),
+            ),
+            Kind.POWER,
+            now,
+            GRID_MAX_AGE,
+        )
+        soc = self._read(ValueSource(cfg.get(CONF_BATTERY_SOC)), Kind.PERCENT, now)
+        pv = self._read(ValueSource(cfg.get(CONF_PV_POWER)), Kind.POWER, now, GRID_MAX_AGE)
+        sun = self._state("sun.sun")
+        daytime = sun is not None and sun.state == "above_horizon"
+        return SiteState(grid_w=grid, battery_w=battery_w, battery_soc=soc, is_daytime=daytime), pv
+
+    def _charger_vin(self) -> str | None:
+        st = self._state(self.config.get(CONF_CHARGER_VIN))
+        return st.state if st is not None and is_vin(st.state) else None
+
+    def _read_car(self, car: CarRuntime, now: datetime, charger_vin: str | None) -> CarState:
+        m = car.mapping
+
+        def num(role: Role, kind: Kind) -> float | None:
+            return self._read(ValueSource(m.get(role)), kind, now)
+
+        def flag(role: Role) -> bool | None:
+            st = self._state(m.get(role))
+            return parse_bool(st.state) if st else None
+
+        location = self._state(m.get(Role.LOCATION))
+        at_home = location is None or location.state == "home"
+        charging_state = self._state(m.get(Role.CHARGING_STATE))
+        charging = charging_state is not None and charging_state.state in CHARGING_STATES
+        plugged = bool(flag(Role.PLUGGED_IN))
+        # With several cars on one Wall Connector, the charger's VIN tells
+        # which car is on it. Unknown VIN (no session) does not block.
+        if charger_vin and car.vin and charger_vin != car.vin:
+            plugged = False
+
+        cfg_mode = car.settings.get(SET_MODE, "manual")
+        sub = self.config_entry.subentries[car.subentry_id].data
+        return CarState(
+            car_id=car.subentry_id,
+            mode=Mode(cfg_mode) if cfg_mode in Mode._value2member_map_ else Mode.MANUAL,
+            priority=int(sub.get(CONF_PRIORITY, 1)),
+            min_soc=float(car.settings.get(SET_MIN_SOC, 0)),
+            max_soc=float(car.settings.get(SET_MAX_SOC, 100)),
+            min_amps=int(sub.get(CONF_MIN_AMPS, DEFAULT_MIN_AMPS)),
+            max_amps=int(sub.get(CONF_MAX_AMPS, DEFAULT_MAX_AMPS)),
+            phases=int(sub.get(CONF_PHASES, DEFAULT_PHASES)),
+            at_home=at_home,
+            plugged_in=plugged,
+            charging=charging,
+            soc=num(Role.SOC, Kind.PERCENT),
+            charge_limit=num(Role.CHARGE_LIMIT, Kind.PERCENT),
+            actual_amps=num(Role.ACTUAL_CURRENT, Kind.CURRENT) or 0.0,
+            voltage=num(Role.VOLTAGE, Kind.VOLTAGE),
+        )
+
+    def _settings(self) -> Settings:
+        s = self.site_settings
+        return Settings(
+            buffer_w=float(s[SET_BUFFER]),
+            battery_min_soc=float(s[SET_BATTERY_MIN_SOC]),
+            battery_reserve_w=float(s[SET_BATTERY_RESERVE]),
+            battery_discharge_to_cars=bool(s[SET_BATTERY_DISCHARGE]),
+            battery_max_discharge_w=float(s[SET_BATTERY_MAX_DISCHARGE]),
+            start_delay=timedelta(minutes=float(s[SET_START_DELAY])),
+            stop_delay=timedelta(minutes=float(s[SET_STOP_DELAY])),
+        )
+
+    # ------------------------------------------------------------------ cycle
+
+    async def _async_update_data(self) -> Snapshot:
+        now = dt_util.utcnow()
+        site, pv = self._read_site(now)
+        charger_vin = self._charger_vin()
+        states = [self._read_car(c, now, charger_vin) for c in self.cars.values()]
+        result = self.controller.decide(now, site, states, self._settings())
+
+        split = self._update_energy(now, site, pv, states)
+
+        snapshot = Snapshot(
+            available_w=result.available_w,
+            battery_discharge_active=result.battery_discharge_active,
+            split=split,
+        )
+        enabled = bool(self.site_settings.get(SET_CONTROL_ENABLED))
+        for state, decision in zip(states, result.decisions, strict=True):
+            car = self.cars[state.car_id]
+            requested = self._read(ValueSource(car.mapping.get(Role.CHARGE_CURRENT)), Kind.CURRENT, now)
+            command = None
+            if enabled:
+                command = await self._apply(now, car, state, decision, requested)
+            snapshot.cars[state.car_id] = CarSnapshot(state, decision, requested, command)
+        return snapshot
+
+    def _car_power_w(self, states: list[CarState], now: datetime) -> float:
+        measured = self._read(ValueSource(self.config.get(CONF_CHARGER_POWER)), Kind.POWER, now)
+        if measured is not None:
+            return measured
+        return sum(s.power_w for s in states)
+
+    def _update_energy(
+        self, now: datetime, site: SiteState, pv: float | None, states: list[CarState]
+    ) -> PowerSplit | None:
+        split = split_car_power(pv, site.grid_w, site.battery_w, self._car_power_w(states, now))
+        if split is not None and self._last_cycle is not None:
+            elapsed = now - self._last_cycle
+            limit = UPDATE_INTERVAL * 3
+            self.energy_kwh["solar"] += energy_kwh(split.solar_w, elapsed, limit)
+            self.energy_kwh["battery"] += energy_kwh(split.battery_w, elapsed, limit)
+            self.energy_kwh["grid"] += energy_kwh(split.grid_w, elapsed, limit)
+        self._last_cycle = now
+        return split
+
+    # ------------------------------------------------------------------ acting
+
+    async def _apply(
+        self,
+        now: datetime,
+        car: CarRuntime,
+        state: CarState,
+        decision: Decision,
+        requested: float | None,
+    ) -> str | None:
+        """Send the commands for one decision, respecting rate limits."""
+        switch = car.mapping.get(Role.CHARGE_SWITCH)
+        amps_entity = car.mapping.get(Role.CHARGE_CURRENT)
+        if not switch or not amps_entity:
+            return None
+
+        def switch_allowed() -> bool:
+            return car.last_switch_command is None or now - car.last_switch_command >= SWITCH_COMMAND_INTERVAL
+
+        def amps_allowed() -> bool:
+            return car.last_amps_command is None or now - car.last_amps_command >= SETTLE_TIME
+
+        if decision.action == Action.STOP and state.charging and switch_allowed():
+            car.last_switch_command = now
+            await self._call(car, "switch", "turn_off", {"entity_id": switch})
+            return "stop"
+
+        if decision.action != Action.CHARGE:
+            return None
+        sent = []
+        amps = max(0, min(decision.amps, state.max_amps))
+        if (requested is None or round(requested) != amps) and amps_allowed():
+            car.last_amps_command = now
+            if await self._call(car, "number", "set_value", {"entity_id": amps_entity, "value": amps}):
+                sent.append(f"set {amps} A")
+        if not state.charging and switch_allowed():
+            car.last_switch_command = now
+            if await self._call(car, "switch", "turn_on", {"entity_id": switch}):
+                sent.append("start")
+        return ", ".join(sent) or None
+
+    async def _call(self, car: CarRuntime, domain: str, service: str, data: dict[str, Any]) -> bool:
+        try:
+            async with asyncio.timeout(SERVICE_TIMEOUT):
+                await self.hass.services.async_call(domain, service, data, blocking=True)
+        except (HomeAssistantError, TimeoutError) as err:
+            car.last_error = f"{domain}.{service} failed: {err}"
+            _LOGGER.warning("%s: %s", car.title, car.last_error)
+            return False
+        car.last_error = None
+        _LOGGER.debug("%s: %s.%s %s", car.title, domain, service, data)
+        return True

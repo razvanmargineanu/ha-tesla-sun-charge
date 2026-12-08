@@ -1,0 +1,74 @@
+"""Constants for Tesla Solar Charger."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Final
+
+DOMAIN: Final = "tesla_solar_charger"
+
+UPDATE_INTERVAL: Final = timedelta(seconds=30)
+GRID_MAX_AGE: Final = timedelta(minutes=2)
+SWITCH_COMMAND_INTERVAL: Final = timedelta(minutes=1)
+SETTLE_TIME: Final = timedelta(seconds=25)
+SERVICE_TIMEOUT: Final = 60  # seconds; Tesla Fleet may need to wake the car
+
+SUBENTRY_CAR: Final = "car"
+
+# Site configuration (config entry data / options)
+CONF_GRID_POWER: Final = "grid_power"
+CONF_GRID_EXPORT_POSITIVE: Final = "grid_export_positive"
+CONF_PV_POWER: Final = "pv_power"
+CONF_BATTERY_POWER: Final = "battery_power"
+CONF_BATTERY_CHARGING_POSITIVE: Final = "battery_charging_positive"
+CONF_BATTERY_SOC: Final = "battery_soc"
+CONF_BATTERY_CAPACITY: Final = "battery_capacity"
+CONF_CHARGER_POWER: Final = "charger_power"
+CONF_CHARGER_VIN: Final = "charger_vin"
+
+# Car configuration (subentry data)
+CONF_DEVICE_ID: Final = "device_id"
+CONF_PLATFORM: Final = "platform"
+CONF_VIN: Final = "vin"
+CONF_PRIORITY: Final = "priority"
+CONF_MIN_AMPS: Final = "min_amps"
+CONF_MAX_AMPS: Final = "max_amps"
+CONF_PHASES: Final = "phases"
+CONF_CAR_BATTERY_CAPACITY: Final = "car_battery_capacity"
+
+DEFAULT_MIN_AMPS: Final = 6
+DEFAULT_MAX_AMPS: Final = 16
+DEFAULT_PHASES: Final = 3
+MAX_AMPS_LIMIT: Final = 48
+
+# Site settings (entities)
+SET_CONTROL_ENABLED: Final = "control_enabled"
+SET_BUFFER: Final = "power_buffer"
+SET_BATTERY_MIN_SOC: Final = "battery_min_soc"
+SET_BATTERY_RESERVE: Final = "battery_reserve_power"
+SET_BATTERY_DISCHARGE: Final = "battery_discharge_to_cars"
+SET_BATTERY_MAX_DISCHARGE: Final = "battery_max_discharge_power"
+SET_START_DELAY: Final = "start_delay"
+SET_STOP_DELAY: Final = "stop_delay"
+
+# Car settings (entities)
+SET_MODE: Final = "mode"
+SET_MIN_SOC: Final = "min_soc"
+SET_MAX_SOC: Final = "max_soc"
+
+SITE_DEFAULTS: Final[dict[str, float | bool]] = {
+    SET_CONTROL_ENABLED: False,
+    SET_BUFFER: 0.0,
+    SET_BATTERY_MIN_SOC: 20.0,
+    SET_BATTERY_RESERVE: 0.0,
+    SET_BATTERY_DISCHARGE: False,
+    SET_BATTERY_MAX_DISCHARGE: 0.0,
+    SET_START_DELAY: 5.0,
+    SET_STOP_DELAY: 5.0,
+}
+
+CAR_DEFAULTS: Final[dict[str, float | str]] = {
+    SET_MODE: "manual",
+    SET_MIN_SOC: 0.0,
+    SET_MAX_SOC: 100.0,
+}

@@ -16,12 +16,14 @@ from homeassistant.components.sensor import (
 from homeassistant.const import UnitOfElectricCurrent, UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from . import SolarChargerConfigEntry
 from .const import SET_CONTROL_ENABLED
 from .control import Action, Reason
 from .coordinator import ENERGY_SOURCES, CarRuntime, Snapshot, SolarChargerCoordinator
 from .entity import CarEntity, SiteEntity
+from .explain import MAX_LENGTH, explain
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -67,7 +69,11 @@ async def async_setup_entry(
     )
     for car in coordinator.cars.values():
         async_add_entities(
-            [CarStatusSensor(coordinator, car), CarTargetCurrentSensor(coordinator, car)],
+            [
+                CarStatusSensor(coordinator, car),
+                CarReasonSensor(coordinator, car),
+                CarTargetCurrentSensor(coordinator, car),
+            ],
             config_subentry_id=car.subentry_id,
         )
 
@@ -158,6 +164,26 @@ class CarStatusSensor(CarEntity, SensorEntity):
     @callback
     def _handle_coordinator_update(self) -> None:
         self.async_write_ha_state()
+
+
+class CarReasonSensor(CarEntity, SensorEntity):
+    """Why the car is or isn't charging, as a sentence with numbers."""
+
+    _attr_icon = "mdi:comment-question-outline"
+
+    def __init__(self, coordinator: SolarChargerCoordinator, car: CarRuntime) -> None:
+        super().__init__(coordinator, car, "reason")
+
+    @property
+    def native_value(self) -> str | None:
+        snap = self.snapshot
+        if snap is None:
+            return None
+        control = bool(self.coordinator.site_settings.get(SET_CONTROL_ENABLED))
+        text = explain(snap.decision, snap.state, dt_util.utcnow(), control_enabled=control)
+        if self.car.last_error:
+            text = f"Last command failed: {self.car.last_error}. {text}"
+        return text[:MAX_LENGTH]
 
 
 class CarTargetCurrentSensor(CarEntity, SensorEntity):

@@ -507,3 +507,17 @@ async def test_charge_now_reports_failure(hass: HomeAssistant, fleet_car: str) -
         await hass.services.async_call(
             "button", "press", {"entity_id": eid(hass, "button", "charge_now")}, blocking=True
         )
+
+
+async def test_reason_sensor(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, -1076)  # importing at night
+    entry = await setup_entry(hass, fleet_car)
+    reason = eid(hass, "sensor", "reason")
+    assert hass.states.get(reason).state.startswith("Mode is Manual")
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": eid(hass, "select", "mode"), "option": "auto"}, blocking=True
+    )
+    await refresh(hass, entry)
+    assert hass.states.get(reason).state == (
+        "Not enough solar: surplus none (short by 1.1 kW), needs 4.1 kW to start at 6 A."
+    )

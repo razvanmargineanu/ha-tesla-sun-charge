@@ -253,6 +253,9 @@
           "not_enough_solar": "Not enough solar",
           "grid_data_unavailable": "Grid data unavailable"
         }
+      },
+      "reason": {
+        "name": "Reason"
       }
     }
   }

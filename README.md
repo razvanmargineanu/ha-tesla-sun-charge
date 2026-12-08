@@ -81,7 +81,8 @@ Then on the car's *Solar Charging* device:
 | | Car energy from solar / home battery / grid | Energy counters (kWh) |
 | *Car* Solar Charging | Charge mode (select) | Off / Manual / Auto / Max |
 | | Minimum SoC, maximum SoC | Auto mode limits |
-| | Status, target current | What it does and why |
+| | Status, target current | What it does, in short |
+| | Reason | Why it is or isn't charging, with the numbers, e.g. *Not enough solar: surplus 1.2 kW, needs 4.1 kW to start at 6 A.* |
 | | Charge now, stop charging (buttons) | Start at full current now (switches to Max), or stop now (switches to Manual). Sent even while control is off |
 
 ## How it decides

@@ -11,7 +11,7 @@ Sign conventions used here (the HA layer converts to these):
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 import math
@@ -130,6 +130,10 @@ class Decision:
     action: Action
     reason: Reason
     amps: int = 0
+    # Context for explaining the decision to the user.
+    available_w: float | None = None  # power this car could use (after higher priorities)
+    needed_w: float | None = None  # power needed to start or keep charging
+    until: datetime | None = None  # when a pending start or stop happens
 
 
 @dataclass
@@ -213,6 +217,7 @@ class Controller:
         for car in order:
             timers = self._timers.setdefault(car.car_id, _Timers())
             decision, used = self._decide_car(now, car, remaining, settings, timers)
+            decision = replace(decision, available_w=remaining)
             if remaining is not None:
                 remaining -= used
             by_id[car.car_id] = decision
@@ -297,7 +302,7 @@ class Controller:
                     # the surplus still covers the switch-off current.
                     timers.too_little_since = None
                     return (
-                        Decision(car.car_id, Action.CHARGE, Reason.HOLDING_MINIMUM, car.min_amps),
+                        Decision(car.car_id, Action.CHARGE, Reason.HOLDING_MINIMUM, car.min_amps, needed_w=off_w),
                         min_w,
                     )
             if timers.too_little_since is None:
@@ -305,9 +310,10 @@ class Controller:
             if now - timers.too_little_since >= settings.stop_delay:
                 timers.too_little_since = None
                 reason = Reason.GRID_DATA_UNAVAILABLE if avail is None else Reason.NOT_ENOUGH_SOLAR
-                return Decision(car.car_id, Action.STOP, reason), 0.0
+                return Decision(car.car_id, Action.STOP, reason, needed_w=off_w), 0.0
+            until = timers.too_little_since + settings.stop_delay
             return (
-                Decision(car.car_id, Action.CHARGE, Reason.WAITING_TO_STOP, car.min_amps),
+                Decision(car.car_id, Action.CHARGE, Reason.WAITING_TO_STOP, car.min_amps, needed_w=off_w, until=until),
                 min_w,
             )
 
@@ -317,12 +323,16 @@ class Controller:
             return Decision(car.car_id, Action.NONE, Reason.GRID_DATA_UNAVAILABLE), 0.0
         if avail < on_w or avail < min_w:
             timers.enough_since = None
-            return Decision(car.car_id, Action.NONE, Reason.NOT_ENOUGH_SOLAR), 0.0
+            return Decision(car.car_id, Action.NONE, Reason.NOT_ENOUGH_SOLAR, needed_w=max(on_w, min_w)), 0.0
         if timers.enough_since is None:
             timers.enough_since = now
         if now - timers.enough_since < settings.start_delay:
             # Reserve the power so lower-priority cars don't take it meanwhile.
-            return Decision(car.car_id, Action.NONE, Reason.WAITING_TO_START), min_w
+            until = timers.enough_since + settings.start_delay
+            decision = Decision(
+                car.car_id, Action.NONE, Reason.WAITING_TO_START, needed_w=max(on_w, min_w), until=until
+            )
+            return decision, min_w
         timers.enough_since = None
         amps = min(math.floor(avail / wpa), car.max_amps)
         return Decision(car.car_id, Action.CHARGE, Reason.SOLAR, amps), amps * wpa

@@ -95,6 +95,10 @@ WATCHED_ROLES = (Role.PLUGGED_IN, Role.LOCATION, Role.SOC, Role.CHARGE_LIMIT, Ro
 # The Wall Connector's power above this means a car is charging.
 CHARGER_ACTIVE_W = 300.0
 
+# The Wall Connector's VIN sensor drops to "unknown" for a minute now and then
+# while the car is still plugged in. Keep the last VIN this long through that.
+CHARGER_VIN_HOLD = timedelta(minutes=10)
+
 # Tesla refuses commands that are already in effect; those are not failures.
 _ALREADY_DONE = {"turn_on": "is_charging", "turn_off": "not_charging"}
 
@@ -159,6 +163,7 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         self.site_settings: dict[str, Any] = dict(SITE_DEFAULTS)
         self.energy_kwh: dict[str, float] = dict.fromkeys(ENERGY_SOURCES, 0.0)
         self._last_cycle: datetime | None = None
+        self._held_vin: tuple[str, datetime] | None = None  # last charger VIN and when it was seen
         self.cars: dict[str, CarRuntime] = {}
         for subentry in entry.subentries.values():
             if subentry.subentry_type == SUBENTRY_CAR:
@@ -301,9 +306,18 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         daytime = sun is not None and sun.state == "above_horizon"
         return SiteState(grid_w=grid, battery_w=battery_w, battery_soc=soc, is_daytime=daytime), pv
 
-    def _charger_vin(self) -> str | None:
+    def _charger_vin(self, now: datetime) -> str | None:
         st = self._state(self.config.get(CONF_CHARGER_VIN))
-        return st.state if st is not None and is_vin(st.state) else None
+        if st is not None and is_vin(st.state):
+            self._held_vin = (st.state, now)
+            return st.state
+        # A brief "unknown"/"unavailable" is a reading gap, not an unplug.
+        if st is not None and st.state in UNKNOWN_STATES and self._held_vin:
+            vin, seen = self._held_vin
+            if now - seen <= CHARGER_VIN_HOLD:
+                return vin
+        self._held_vin = None
+        return None
 
     def _read_car(
         self, car: CarRuntime, now: datetime, charger_vin: str | None, charger_w: float | None = None
@@ -387,7 +401,7 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
     async def _async_update_data(self) -> Snapshot:
         now = dt_util.utcnow()
         site, pv = self._read_site(now)
-        charger_vin = self._charger_vin()
+        charger_vin = self._charger_vin(now)
         charger_w = self._read(ValueSource(self.config.get(CONF_CHARGER_POWER)), Kind.POWER, now, GRID_MAX_AGE)
         states = [self._read_car(c, now, charger_vin, charger_w) for c in self.cars.values()]
         result = self.controller.decide(now, site, states, self._settings())

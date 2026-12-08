@@ -393,6 +393,28 @@ async def test_sleeping_car_plugged_via_charger_vin(hass: HomeAssistant, fleet_c
     assert status.attributes["plugged_in"] is True
 
 
+async def test_charger_vin_gap_keeps_car_plugged(
+    hass: HomeAssistant, fleet_car: str, freezer: FrozenDateTimeFactory
+) -> None:
+    set_site(hass, 10000, wc_vin=VIN)
+    hass.states.async_set(CAR["plugged"], "unknown")  # car asleep
+    entry = await setup_entry(hass, fleet_car)
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": eid(hass, "select", "mode"), "option": "max"}, blocking=True
+    )
+    await refresh(hass, entry)
+    # The Wall Connector's VIN sensor blinks to unknown for a minute: still plugged.
+    hass.states.async_set(WC_VIN, "unknown")
+    freezer.tick(60)
+    await refresh(hass, entry)
+    assert hass.states.get(eid(hass, "sensor", "status")).state == "max_mode"
+
+    # Unknown for longer than the hold: no longer trusted.
+    freezer.tick(15 * 60)
+    await refresh(hass, entry)
+    assert hass.states.get(eid(hass, "sensor", "status")).state == "not_plugged_in"
+
+
 async def test_sleeping_car_without_charger_vin_is_not_plugged(hass: HomeAssistant, fleet_car: str) -> None:
     set_site(hass, 10000)  # charger VIN unknown
     hass.states.async_set(CAR["plugged"], "unknown")

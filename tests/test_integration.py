@@ -590,3 +590,21 @@ async def test_already_charging_is_not_an_error(hass: HomeAssistant, fleet_car: 
     async_mock_service(hass, "number", "set_value")
     await hass.services.async_call("button", "press", {"entity_id": eid(hass, "button", "charge_now")}, blocking=True)
     assert next(iter(entry.runtime_data.cars.values())).last_error is None
+
+
+@pytest.mark.parametrize(
+    ("location", "wc_vin", "expected"),
+    [
+        ("unknown", "unknown", True),  # Fleet lost the location: not "away"
+        ("unavailable", "unknown", True),
+        ("not_home", VIN, True),  # stale location, but it's on our Wall Connector
+        ("not_home", "unknown", False),
+        ("work", "unknown", False),
+    ],
+)
+async def test_at_home(hass: HomeAssistant, fleet_car: str, location: str, wc_vin: str, expected: bool) -> None:
+    set_site(hass, 0, wc_vin=wc_vin)
+    entry = await setup_entry(hass, fleet_car)
+    hass.states.async_set(CAR["location"], location)
+    await refresh(hass, entry)
+    assert next(iter(entry.runtime_data.data.cars.values())).state.at_home is expected

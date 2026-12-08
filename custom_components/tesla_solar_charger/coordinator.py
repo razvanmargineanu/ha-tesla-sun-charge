@@ -82,6 +82,8 @@ _LOGGER = logging.getLogger(__name__)
 
 ENERGY_SOURCES = ("solar", "battery", "grid")
 
+UNKNOWN_STATES = ("unknown", "unavailable")
+
 # The Wall Connector's power above this means a car is charging.
 CHARGER_ACTIVE_W = 300.0
 
@@ -291,7 +293,9 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
             return parse_bool(st.state) if st else None
 
         location = self._state(m.get(Role.LOCATION))
-        at_home = location is None or location.state == "home"
+        # Only a known place other than home means away. Fleet reports
+        # "unknown" for a while when the car sleeps; that is not "away".
+        at_home = location is None or location.state in ("home", *UNKNOWN_STATES)
         charging_state = self._state(m.get(Role.CHARGING_STATE))
         charging = charging_state is not None and charging_state.state in CHARGING_STATES
         plugged_flag = flag(Role.PLUGGED_IN)
@@ -316,6 +320,8 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         on_charger = charger_vin is not None and car.vin is not None and charger_vin == car.vin
         if not charger_vin and not self.config.get(CONF_CHARGER_VIN) and len(self.cars) == 1:
             on_charger = plugged  # one car and no VIN sensor: it must be this one
+        if on_charger:
+            at_home = True  # it's on our Wall Connector
         if on_charger and charger_w is not None:
             charging = charger_w > CHARGER_ACTIVE_W
             per_amp = (voltage if voltage and voltage > MIN_PLAUSIBLE_VOLTAGE else DEFAULT_VOLTAGE) * max(phases, 1)

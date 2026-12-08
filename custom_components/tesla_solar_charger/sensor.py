@@ -92,6 +92,14 @@ class SitePowerSensor(SiteEntity, SensorEntity):
         data = self.coordinator.data
         return self.entity_description.value_fn(data) if data else None
 
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """How the available power adds up (W), so the number can be checked."""
+        data = self.coordinator.data
+        if self.entity_description.key != "available_power" or data is None or data.breakdown is None:
+            return None
+        return {k: round(v) for k, v in data.breakdown.items()}
+
 
 class CarEnergySensor(SiteEntity, RestoreSensor):
     """Energy charged into cars from one source (solar / battery / grid)."""

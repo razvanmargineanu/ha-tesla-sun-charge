@@ -149,6 +149,7 @@ class Result:
     available_w: float | None
     decisions: list[Decision]
     battery_discharge_active: bool
+    breakdown: dict[str, float] | None = None
 
 
 def solar_controlled(car: CarState) -> bool:
@@ -158,6 +159,31 @@ def solar_controlled(car: CarState) -> bool:
     return car.soc is None or car.soc >= car.min_soc
 
 
+def power_breakdown(
+    site: SiteState,
+    cars: list[CarState],
+    settings: Settings,
+    battery_discharge_active: bool = False,
+) -> dict[str, float] | None:
+    """The parts that add up to the available power, or None if unknown."""
+    if site.grid_w is None:
+        return None
+    parts = {
+        "grid_export": -site.grid_w,
+        "solar_cars_charging": sum(c.power_w for c in cars if c.charging and solar_controlled(c)),
+    }
+    if site.battery_w is not None:
+        # Power going into the battery may go to the car instead; power
+        # coming out of it must not be counted for the car.
+        parts["battery_charging"] = site.battery_w
+        if site.battery_soc is not None and site.battery_soc < settings.battery_min_soc:
+            parts["battery_reserve"] = -settings.battery_reserve_w
+        if battery_discharge_active:
+            parts["battery_discharge_to_cars"] = settings.battery_max_discharge_w
+    parts["buffer"] = -settings.buffer_w
+    return parts
+
+
 def available_power(
     site: SiteState,
     cars: list[CarState],
@@ -165,19 +191,8 @@ def available_power(
     battery_discharge_active: bool = False,
 ) -> float | None:
     """Power that may be handed to solar-controlled cars, or None if unknown."""
-    if site.grid_w is None:
-        return None
-    avail = -site.grid_w
-    avail += sum(c.power_w for c in cars if c.charging and solar_controlled(c))
-    if site.battery_w is not None:
-        # Power going into the battery may go to the car instead; power
-        # coming out of it must not be counted for the car.
-        avail += site.battery_w
-        if site.battery_soc is not None and site.battery_soc < settings.battery_min_soc:
-            avail -= settings.battery_reserve_w
-        if battery_discharge_active:
-            avail += settings.battery_max_discharge_w
-    return avail - settings.buffer_w
+    parts = power_breakdown(site, cars, settings, battery_discharge_active)
+    return None if parts is None else sum(parts.values())
 
 
 class Controller:
@@ -209,7 +224,8 @@ class Controller:
     ) -> Result:
         """Compute the desired state of every car."""
         discharge = self._update_battery_discharge(site, settings)
-        avail = available_power(site, cars, settings, discharge)
+        breakdown = power_breakdown(site, cars, settings, discharge)
+        avail = None if breakdown is None else sum(breakdown.values())
 
         order = sorted(cars, key=lambda c: (c.priority, not c.charging, c.car_id))
         by_id: dict[str, Decision] = {}
@@ -231,6 +247,7 @@ class Controller:
             available_w=avail,
             decisions=[by_id[c.car_id] for c in cars],
             battery_discharge_active=discharge,
+            breakdown=breakdown,
         )
 
     def _decide_car(
@@ -349,5 +366,6 @@ __all__ = [
     "Settings",
     "SiteState",
     "available_power",
+    "power_breakdown",
     "solar_controlled",
 ]

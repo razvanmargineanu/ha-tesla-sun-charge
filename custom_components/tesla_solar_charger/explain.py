@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime
 import math
 
-from .control import Action, CarState, Decision, Mode, Reason
+from .control import CHARGE_LIMIT_HYSTERESIS, Action, CarState, Decision, Mode, Reason
 
 MAX_LENGTH = 255  # Home Assistant's limit for a state
 
@@ -58,10 +58,16 @@ def explain(decision: Decision, car: CarState, now: datetime, *, control_enabled
     elif r == Reason.NOT_PLUGGED_IN:
         text = "The car is not plugged in."
     elif r == Reason.CHARGE_LIMIT_REACHED:
-        text = (
-            f"The car is at {_pct(car.soc)} and its charge limit is {_pct(car.charge_limit)}. "
-            "Raise the car's charge limit to charge more."
-        )
+        if car.soc is not None and car.charge_limit is not None and car.soc < car.charge_limit:
+            text = (
+                f"The car is at {_pct(car.soc)}, within {CHARGE_LIMIT_HYSTERESIS}% of its {_pct(car.charge_limit)} "
+                "charge limit: too little to start a charge for. Raise the car's charge limit to charge more."
+            )
+        else:
+            text = (
+                f"The car is at {_pct(car.soc)} and its charge limit is {_pct(car.charge_limit)}. "
+                "Raise the car's charge limit to charge more."
+            )
     elif r == Reason.MAX_MODE:
         text = (
             f"Max mode: charging at {decision.amps} A ({kw}) up to the car's charge limit ({_pct(car.charge_limit)})."

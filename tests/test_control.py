@@ -330,3 +330,27 @@ def test_daytime_discharge_starts_car() -> None:
     site = SiteState(grid_w=0, battery_w=0, battery_soc=80, is_daytime=True)
     d = Controller().decide(T0, site, [car()], s).decisions[0]
     assert (d.action, d.amps) == (Action.CHARGE, 6)
+
+
+def test_power_breakdown_adds_up() -> None:
+    from custom_components.tesla_solar_charger.control import power_breakdown
+
+    s = Settings(
+        buffer_w=300,
+        battery_min_soc=20,
+        battery_reserve_w=1000,
+        battery_discharge_to_cars=False,
+        battery_max_discharge_w=0,
+        start_delay=timedelta(minutes=5),
+        stop_delay=timedelta(minutes=5),
+    )
+    site = SiteState(grid_w=1012, battery_w=0, battery_soc=19)
+    parts = power_breakdown(site, [], s)
+    assert parts == {
+        "grid_export": -1012,
+        "solar_cars_charging": 0,
+        "battery_charging": 0,
+        "battery_reserve": -1000,
+        "buffer": -300,
+    }
+    assert sum(parts.values()) == -2312

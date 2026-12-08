@@ -114,7 +114,7 @@ def test_dry_run_note() -> None:
         (car(mode=Mode.MANUAL), "Mode is Manual"),
         (car(at_home=False), "not at home"),
         (car(plugged_in=False), "not plugged in"),
-        (car(soc=79, charge_limit=80), "at 79% and its charge limit is 80%"),
+        (car(soc=80, charge_limit=80), "at 80% and its charge limit is 80%"),
         (car(soc=10), "below the minimum 20%"),
         (car(soc=90, charge_limit=100), "solar maximum of 90%"),
     ],
@@ -130,3 +130,11 @@ def test_grid_unavailable_and_length() -> None:
     for reason in Reason:
         text = explain(Decision("a", Action.NONE, reason), car(), NOW, control_enabled=False)
         assert 0 < len(text) <= MAX_LENGTH
+
+
+def test_charge_limit_hysteresis_is_explained() -> None:
+    c = car(soc=58, charge_limit=60)
+    d = Controller().decide(NOW, SiteState(grid_w=-20000), [c], settings()).decisions[0]
+    assert explain(d, c, NOW, control_enabled=True).startswith(
+        "The car is at 58%, within 3% of its 60% charge limit: too little to start a charge for."
+    )

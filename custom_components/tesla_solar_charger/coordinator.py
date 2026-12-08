@@ -123,6 +123,7 @@ class Snapshot:
     """Result of one cycle, shown by the entities."""
 
     available_w: float | None = None
+    breakdown: dict[str, float] | None = None
     battery_discharge_active: bool = False
     split: PowerSplit | None = None
     cars: dict[str, CarSnapshot] = field(default_factory=dict)
@@ -364,6 +365,7 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
 
         snapshot = Snapshot(
             available_w=result.available_w,
+            breakdown=result.breakdown,
             battery_discharge_active=result.battery_discharge_active,
             split=split,
         )

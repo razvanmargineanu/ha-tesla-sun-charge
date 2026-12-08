@@ -163,6 +163,57 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         if car := self.cars.get(subentry_id):
             car.settings[key] = value
 
+    def set_car_mode(self, subentry_id: str, mode: Mode) -> None:
+        """Change a car's mode and tell the entities right away."""
+        self.set_car_setting(subentry_id, SET_MODE, mode.value)
+        self.async_update_listeners()
+
+    # ------------------------------------------------------------------ buttons
+
+    async def async_charge_now(self, subentry_id: str) -> None:
+        """Start charging at full current now, and keep it going (Max mode).
+
+        A button press is an explicit command from the user, so it is sent
+        even while automatic control is off (dry run).
+        """
+        car = self.cars[subentry_id]
+        switch, amps_entity = self._command_entities(car)
+        self.set_car_mode(subentry_id, Mode.MAX)
+        sub = self.config_entry.subentries[subentry_id].data
+        now = dt_util.utcnow()
+        car.last_amps_command = car.last_switch_command = now
+        amps_ok = await self._call(
+            car,
+            "number",
+            "set_value",
+            {"entity_id": amps_entity, "value": int(sub.get(CONF_MAX_AMPS, DEFAULT_MAX_AMPS))},
+        )
+        error = None if amps_ok else car.last_error
+        if not await self._call(car, "switch", "turn_on", {"entity_id": switch}):
+            error = car.last_error
+        await self.async_request_refresh()
+        if error:
+            raise HomeAssistantError(f"{car.title}: {error}")
+
+    async def async_stop_charging(self, subentry_id: str) -> None:
+        """Stop charging now and leave the car alone (Manual mode)."""
+        car = self.cars[subentry_id]
+        switch, _ = self._command_entities(car)
+        self.set_car_mode(subentry_id, Mode.MANUAL)
+        car.last_switch_command = dt_util.utcnow()
+        ok = await self._call(car, "switch", "turn_off", {"entity_id": switch})
+        await self.async_request_refresh()
+        if not ok:
+            raise HomeAssistantError(f"{car.title}: {car.last_error}")
+
+    @staticmethod
+    def _command_entities(car: CarRuntime) -> tuple[str, str]:
+        switch = car.mapping.get(Role.CHARGE_SWITCH)
+        amps_entity = car.mapping.get(Role.CHARGE_CURRENT)
+        if not switch or not amps_entity:
+            raise HomeAssistantError(f"{car.title}: charge switch or current entity is missing")
+        return switch, amps_entity
+
     # ------------------------------------------------------------------ reading
 
     def _state(self, entity_id: str | None) -> State | None:

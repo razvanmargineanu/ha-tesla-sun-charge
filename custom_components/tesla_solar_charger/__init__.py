@@ -8,7 +8,7 @@ from homeassistant.core import HomeAssistant
 
 from .coordinator import SolarChargerCoordinator
 
-PLATFORMS = [Platform.NUMBER, Platform.SELECT, Platform.SENSOR, Platform.SWITCH]
+PLATFORMS = [Platform.BUTTON, Platform.NUMBER, Platform.SELECT, Platform.SENSOR, Platform.SWITCH]
 
 type SolarChargerConfigEntry = ConfigEntry[SolarChargerCoordinator]
 

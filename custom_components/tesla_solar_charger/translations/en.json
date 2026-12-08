@@ -151,6 +151,14 @@
     }
   },
   "entity": {
+    "button": {
+      "charge_now": {
+        "name": "Charge now"
+      },
+      "stop_charging": {
+        "name": "Stop charging"
+      }
+    },
     "select": {
       "mode": {
         "name": "Charge mode",

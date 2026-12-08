@@ -9,6 +9,7 @@ from homeassistant import config_entries
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 import pytest
@@ -438,3 +439,71 @@ async def test_unload(hass: HomeAssistant, fleet_car: str) -> None:
     entry = await setup_entry(hass, fleet_car)
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert entry.state is config_entries.ConfigEntryState.NOT_LOADED
+
+
+# ---------------------------------------------------------------- buttons
+
+
+async def test_charge_now_button_works_in_dry_run(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, -1000)
+    set_car(hass, amps_request=8)
+    entry = await setup_entry(hass, fleet_car)
+    turn_on = async_mock_service(hass, "switch", "turn_on")
+    set_value = async_mock_service(hass, "number", "set_value")
+    await hass.services.async_call("button", "press", {"entity_id": eid(hass, "button", "charge_now")}, blocking=True)
+    await hass.async_block_till_done()
+    assert [c.data for c in set_value] == [{"entity_id": CAR["amps"], "value": 16}]
+    assert [c.data for c in turn_on] == [{"entity_id": CAR["switch"]}]
+    assert hass.states.get(eid(hass, "select", "mode")).state == "max"
+    assert not entry.runtime_data.site_settings["control_enabled"]  # still dry run
+
+
+async def test_charge_now_is_not_undone_by_control(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, -1000)  # no surplus: auto mode would not charge
+    entry = await setup_entry(hass, fleet_car)
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": eid(hass, "select", "mode"), "option": "auto"}, blocking=True
+    )
+    async_mock_service(hass, "switch", "turn_on")
+    async_mock_service(hass, "number", "set_value")
+    turn_off = async_mock_service(hass, "switch", "turn_off")
+    enable_control(entry)
+    await hass.services.async_call("button", "press", {"entity_id": eid(hass, "button", "charge_now")}, blocking=True)
+    set_car(hass, charging=True, actual=16)
+    await refresh(hass, entry)
+    assert turn_off == []
+    assert entry.runtime_data.data.cars[next(iter(entry.runtime_data.cars))].decision.reason == "max_mode"
+
+
+async def test_stop_charging_button(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, -1000)
+    set_car(hass, charging=True, actual=16)
+    entry = await setup_entry(hass, fleet_car)
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": eid(hass, "select", "mode"), "option": "max"}, blocking=True
+    )
+    turn_off = async_mock_service(hass, "switch", "turn_off")
+    turn_on = async_mock_service(hass, "switch", "turn_on")
+    enable_control(entry)
+    await hass.services.async_call(
+        "button", "press", {"entity_id": eid(hass, "button", "stop_charging")}, blocking=True
+    )
+    await refresh(hass, entry)
+    assert [c.data for c in turn_off] == [{"entity_id": CAR["switch"]}]
+    assert hass.states.get(eid(hass, "select", "mode")).state == "manual"
+    assert turn_on == []  # manual mode: control leaves the car alone
+
+
+async def test_charge_now_reports_failure(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, -1000)
+    await setup_entry(hass, fleet_car)
+
+    async def fail(call):
+        raise HomeAssistantError("vehicle offline")
+
+    hass.services.async_register("switch", "turn_on", fail)
+    async_mock_service(hass, "number", "set_value")
+    with pytest.raises(HomeAssistantError, match="vehicle offline"):
+        await hass.services.async_call(
+            "button", "press", {"entity_id": eid(hass, "button", "charge_now")}, blocking=True
+        )

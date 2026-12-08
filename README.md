@@ -28,6 +28,7 @@ integrations already use.
   plugged in, and priorities decide who goes first.
 - **Where the charge came from**: live power and energy counters for car charging from solar,
   home battery and grid, recorded by HA for graphs.
+- **Charge now / Stop charging** buttons for when you need the car full, e.g. before a trip.
 - **Safe by default**: control starts **off** (dry run). You see what it would do before it
   sends anything to the car. Commands are rate-limited.
 
@@ -81,6 +82,7 @@ Then on the car's *Solar Charging* device:
 | *Car* Solar Charging | Charge mode (select) | Off / Manual / Auto / Max |
 | | Minimum SoC, maximum SoC | Auto mode limits |
 | | Status, target current | What it does and why |
+| | Charge now, stop charging (buttons) | Start at full current now (switches to Max), or stop now (switches to Manual). Sent even while control is off |
 
 ## How it decides
 

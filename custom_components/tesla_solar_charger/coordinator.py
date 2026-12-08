@@ -218,11 +218,17 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         at_home = location is None or location.state == "home"
         charging_state = self._state(m.get(Role.CHARGING_STATE))
         charging = charging_state is not None and charging_state.state in CHARGING_STATES
-        plugged = bool(flag(Role.PLUGGED_IN))
-        # With several cars on one Wall Connector, the charger's VIN tells
-        # which car is on it. Unknown VIN (no session) does not block.
-        if charger_vin and car.vin and charger_vin != car.vin:
-            plugged = False
+        plugged_flag = flag(Role.PLUGGED_IN)
+        plugged = bool(plugged_flag)
+        # The Wall Connector's VIN tells which car is on it. Another car's VIN
+        # means this one isn't plugged in here; this car's VIN means it is,
+        # even while the car sleeps and its own sensor is unknown. No VIN
+        # (no session) decides nothing.
+        if charger_vin and car.vin:
+            if charger_vin != car.vin:
+                plugged = False
+            elif plugged_flag is None:
+                plugged = True
 
         cfg_mode = car.settings.get(SET_MODE, "manual")
         sub = self.config_entry.subentries[car.subentry_id].data

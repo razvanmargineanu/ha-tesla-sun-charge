@@ -378,6 +378,30 @@ async def test_other_car_on_charger_is_not_plugged(hass: HomeAssistant, fleet_ca
     assert hass.states.get(eid(hass, "sensor", "status")).state == "not_plugged_in"
 
 
+async def test_sleeping_car_plugged_via_charger_vin(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, 10000, wc_vin=VIN)
+    hass.states.async_set(CAR["plugged"], "unknown")  # car asleep
+    entry = await setup_entry(hass, fleet_car)
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": eid(hass, "select", "mode"), "option": "max"}, blocking=True
+    )
+    await refresh(hass, entry)
+    status = hass.states.get(eid(hass, "sensor", "status"))
+    assert status.state == "max_mode"
+    assert status.attributes["plugged_in"] is True
+
+
+async def test_sleeping_car_without_charger_vin_is_not_plugged(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, 10000)  # charger VIN unknown
+    hass.states.async_set(CAR["plugged"], "unknown")
+    entry = await setup_entry(hass, fleet_car)
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": eid(hass, "select", "mode"), "option": "max"}, blocking=True
+    )
+    await refresh(hass, entry)
+    assert hass.states.get(eid(hass, "sensor", "status")).state == "not_plugged_in"
+
+
 async def test_power_split_and_energy(hass: HomeAssistant, fleet_car: str, freezer: FrozenDateTimeFactory) -> None:
     # 3 kW solar, car 11 kW from the Wall Connector, house 1 kW, importing 9 kW.
     set_site(hass, -9000, pv_w=3000, wc_kw=11)

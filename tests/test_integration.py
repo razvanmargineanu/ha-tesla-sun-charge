@@ -544,3 +544,49 @@ async def test_start_not_repeated_while_fleet_data_lags(
     freezer.tick(timedelta(minutes=3))
     await refresh(hass, entry)
     assert len(turn_on) == 2
+
+
+async def test_wall_connector_power_beats_stale_fleet_data(hass: HomeAssistant, fleet_car: str) -> None:
+    # Fleet still says "stopped, 0 A", but the Wall Connector delivers 10.8 kW to this car.
+    set_site(hass, -12000, wc_kw=10.8, wc_vin=VIN)
+    set_car(hass, charging=False, actual=0)
+    entry = await setup_entry(hass, fleet_car)
+    turn_on = async_mock_service(hass, "switch", "turn_on")
+    async_mock_service(hass, "number", "set_value")
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": eid(hass, "select", "mode"), "option": "max"}, blocking=True
+    )
+    enable_control(entry)
+    await refresh(hass, entry)
+    snap = next(iter(entry.runtime_data.data.cars.values()))
+    assert snap.state.charging
+    assert snap.state.actual_amps == pytest.approx(10800 / 690)
+    assert turn_on == []  # already charging: no start command
+
+    # Auto mode counts the car's real draw: 12 kW import incl. 10.8 kW car -> 1.2 kW short.
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": eid(hass, "select", "mode"), "option": "auto"}, blocking=True
+    )
+    await refresh(hass, entry)
+    assert entry.runtime_data.data.available_w == pytest.approx(-1200)
+
+
+async def test_wall_connector_idle_means_not_charging(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, 0, wc_kw=0, wc_vin=VIN)
+    set_car(hass, charging=True, actual=16)  # stale Fleet data
+    entry = await setup_entry(hass, fleet_car)
+    snap = next(iter(entry.runtime_data.data.cars.values()))
+    assert not snap.state.charging
+
+
+async def test_already_charging_is_not_an_error(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, -1000)
+    entry = await setup_entry(hass, fleet_car)
+
+    async def already(call):
+        raise HomeAssistantError("Command was unsuccessful: is_charging")
+
+    hass.services.async_register("switch", "turn_on", already)
+    async_mock_service(hass, "number", "set_value")
+    await hass.services.async_call("button", "press", {"entity_id": eid(hass, "button", "charge_now")}, blocking=True)
+    assert next(iter(entry.runtime_data.cars.values())).last_error is None

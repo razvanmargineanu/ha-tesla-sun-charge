@@ -64,13 +64,34 @@ from .const import (
     SWITCH_COMMAND_INTERVAL,
     UPDATE_INTERVAL,
 )
-from .control import Action, CarState, Controller, Decision, Mode, Settings, SiteState
+from .control import (
+    DEFAULT_VOLTAGE,
+    MIN_PLAUSIBLE_VOLTAGE,
+    Action,
+    CarState,
+    Controller,
+    Decision,
+    Mode,
+    Settings,
+    SiteState,
+)
 from .energy import PowerSplit, energy_kwh, split_car_power
 from .sources import Kind, ValueSource, parse_bool, resolve
 
 _LOGGER = logging.getLogger(__name__)
 
 ENERGY_SOURCES = ("solar", "battery", "grid")
+
+# The Wall Connector's power above this means a car is charging.
+CHARGER_ACTIVE_W = 300.0
+
+# Tesla refuses commands that are already in effect; those are not failures.
+_ALREADY_DONE = {"turn_on": "is_charging", "turn_off": "not_charging"}
+
+
+def _already_done(service: str, err: Exception) -> bool:
+    marker = _ALREADY_DONE.get(service)
+    return marker is not None and marker in str(err)
 
 
 @dataclass
@@ -256,7 +277,9 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         st = self._state(self.config.get(CONF_CHARGER_VIN))
         return st.state if st is not None and is_vin(st.state) else None
 
-    def _read_car(self, car: CarRuntime, now: datetime, charger_vin: str | None) -> CarState:
+    def _read_car(
+        self, car: CarRuntime, now: datetime, charger_vin: str | None, charger_w: float | None = None
+    ) -> CarState:
         m = car.mapping
 
         def num(role: Role, kind: Kind) -> float | None:
@@ -284,6 +307,19 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
 
         cfg_mode = car.settings.get(SET_MODE, "manual")
         sub = self.config_entry.subentries[car.subentry_id].data
+        phases = int(sub.get(CONF_PHASES, DEFAULT_PHASES))
+        voltage = num(Role.VOLTAGE, Kind.VOLTAGE)
+        actual_amps = num(Role.ACTUAL_CURRENT, Kind.CURRENT) or 0.0
+        # Fleet data can be minutes old; the Wall Connector reports every few
+        # seconds. When it says this car is on it, trust its power.
+        on_charger = charger_vin is not None and car.vin is not None and charger_vin == car.vin
+        if not charger_vin and not self.config.get(CONF_CHARGER_VIN) and len(self.cars) == 1:
+            on_charger = plugged  # one car and no VIN sensor: it must be this one
+        if on_charger and charger_w is not None:
+            charging = charger_w > CHARGER_ACTIVE_W
+            per_amp = (voltage if voltage and voltage > MIN_PLAUSIBLE_VOLTAGE else DEFAULT_VOLTAGE) * max(phases, 1)
+            actual_amps = charger_w / per_amp if charging else 0.0
+
         return CarState(
             car_id=car.subentry_id,
             mode=Mode(cfg_mode) if cfg_mode in Mode._value2member_map_ else Mode.MANUAL,
@@ -292,14 +328,14 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
             max_soc=float(car.settings.get(SET_MAX_SOC, 100)),
             min_amps=int(sub.get(CONF_MIN_AMPS, DEFAULT_MIN_AMPS)),
             max_amps=int(sub.get(CONF_MAX_AMPS, DEFAULT_MAX_AMPS)),
-            phases=int(sub.get(CONF_PHASES, DEFAULT_PHASES)),
+            phases=phases,
             at_home=at_home,
             plugged_in=plugged,
             charging=charging,
             soc=num(Role.SOC, Kind.PERCENT),
             charge_limit=num(Role.CHARGE_LIMIT, Kind.PERCENT),
-            actual_amps=num(Role.ACTUAL_CURRENT, Kind.CURRENT) or 0.0,
-            voltage=num(Role.VOLTAGE, Kind.VOLTAGE),
+            actual_amps=actual_amps,
+            voltage=voltage,
         )
 
     def _settings(self) -> Settings:
@@ -320,7 +356,8 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         now = dt_util.utcnow()
         site, pv = self._read_site(now)
         charger_vin = self._charger_vin()
-        states = [self._read_car(c, now, charger_vin) for c in self.cars.values()]
+        charger_w = self._read(ValueSource(self.config.get(CONF_CHARGER_POWER)), Kind.POWER, now, GRID_MAX_AGE)
+        states = [self._read_car(c, now, charger_vin, charger_w) for c in self.cars.values()]
         result = self.controller.decide(now, site, states, self._settings())
 
         split = self._update_energy(now, site, pv, states)
@@ -409,6 +446,10 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
             async with asyncio.timeout(SERVICE_TIMEOUT):
                 await self.hass.services.async_call(domain, service, data, blocking=True)
         except (HomeAssistantError, TimeoutError) as err:
+            if _already_done(service, err):
+                car.last_error = None
+                _LOGGER.debug("%s: %s.%s: already done (%s)", car.title, domain, service, err)
+                return True
             car.last_error = f"{domain}.{service} failed: {err}"
             _LOGGER.warning("%s: %s", car.title, car.last_error)
             return False

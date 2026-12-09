@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from custom_components.tesla_solar_charger.control import (
+from custom_components.tesla_sun_charge.control import (
     Action,
     CarState,
     Controller,
@@ -16,7 +16,7 @@ from custom_components.tesla_solar_charger.control import (
     Settings,
     SiteState,
 )
-from custom_components.tesla_solar_charger.explain import MAX_LENGTH, explain, explain_battery, fmt_power, fmt_wait
+from custom_components.tesla_sun_charge.explain import MAX_LENGTH, explain, explain_battery, fmt_power, fmt_wait
 
 NOW = datetime(2026, 6, 1, 12, tzinfo=UTC)
 

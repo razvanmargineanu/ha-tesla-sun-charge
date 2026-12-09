@@ -1,6 +1,6 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# Tesla Solar Charger for Home Assistant
+# HA Tesla Sun Charge
 
 A Home Assistant custom integration that charges your Tesla(s) from **surplus solar power**,
 taking your **home battery** and **house consumption** into account.
@@ -12,6 +12,10 @@ integrations already use.
 
 > **Status: early (v0.4).** Core solar charging works and is covered by tests. Scheduling,
 > forecasts and home battery control are on the [roadmap](docs/PLAN.md). Use at your own risk.
+
+> **Renamed in v0.5.0** from *Tesla Solar Charger* (`tesla_solar_charger`) to avoid confusion with
+> the unrelated TeslaSolarCharger project. The domain changed, so an existing install has to be
+> removed and set up again; entity ids now start with `tesla_sun_charge` / `<car>_sun_charge`.
 
 ## Features
 
@@ -55,18 +59,18 @@ developer app, the public key, the virtual key and the dashboard.
 ### HACS (recommended)
 
 1. HACS → ⋮ → **Custom repositories** → add this repository's URL, category **Integration**.
-2. Install **Tesla Solar Charger** and restart Home Assistant.
+2. Install **HA Tesla Sun Charge** and restart Home Assistant.
 
 ### Manual
 
-Copy `custom_components/tesla_solar_charger` into your `config/custom_components/` folder and
+Copy `custom_components/tesla_sun_charge` into your `config/custom_components/` folder and
 restart Home Assistant.
 
 ## Setup
 
 The short version; the [setup guide](docs/SETUP.md) has every step in detail.
 
-1. **Settings → Devices & services → Add integration → Tesla Solar Charger.**
+1. **Settings → Devices & services → Add integration → Tesla Sun Charge.**
 2. Confirm the detected **grid and solar** sensors. Tick *Grid power is positive when exporting*
    if your meter shows export as positive. The dialog shows the current readings to help.
 3. Confirm the **home battery** sensors and enter its usable capacity, or skip if you have none.
@@ -74,12 +78,12 @@ The short version; the [setup guide](docs/SETUP.md) has every step in detail.
 4. Confirm the **charger** sensors (Wall Connector power and the plugged-in VIN sensor).
 5. On the integration page press **Add car**, pick your car, and check min/max current and phases.
 
-Then on the car's *Solar Charging* device:
+Then on the car's *Sun Charge* device:
 
 1. Set **Charge mode** to *Auto (solar)*.
 2. Watch **Status** and **Target current** for a while. They show what the integration would do
    and why.
-3. When it looks right, turn on **Control cars** on the *Solar Charger* device.
+3. When it looks right, turn on **Control cars** on the *Tesla Sun Charge* device.
 
 ### Dashboard
 
@@ -91,13 +95,13 @@ configuration editor and replace the example entity ids.
 
 | Device | Entity | Purpose |
 |---|---|---|
-| Solar Charger | Control cars (switch) | Master switch; off = dry run |
+| Tesla Sun Charge | Control cars (switch) | Master switch; off = dry run |
 | | Power buffer, start/stop delay (numbers) | Tuning |
 | | Home battery minimum SoC, charging reserve, max discharge to cars, use home battery for cars during the day | Battery usage |
 | | Power available for cars, house consumption without cars, car charging power (+ from solar / home battery / grid) | Live power |
 | | Car energy from solar / home battery / grid | Energy counters (kWh) |
 | | Home battery status, home battery explanation | Charging / discharging / idle / offline, with a sentence on why and what it means for the cars |
-| *Car* Solar Charging | Charge mode (select) | Off / Manual / Auto / Max |
+| *Car* Sun Charge | Charge mode (select) | Off / Manual / Auto / Max |
 | | Minimum SoC, maximum SoC | Auto mode limits |
 | | Status, target current | What it does, in short |
 | | Reason | Why it is or isn't charging, with the numbers, e.g. *Not enough solar: surplus 1.2 kW, needs 4.1 kW to start at 6 A.* |

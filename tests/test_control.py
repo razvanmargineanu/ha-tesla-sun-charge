@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from custom_components.tesla_solar_charger.control import (
+from custom_components.tesla_sun_charge.control import (
     Action,
     CarState,
     Controller,
@@ -347,7 +347,7 @@ def test_daytime_discharge_starts_car() -> None:
 
 
 def test_power_breakdown_adds_up() -> None:
-    from custom_components.tesla_solar_charger.control import power_breakdown
+    from custom_components.tesla_sun_charge.control import power_breakdown
 
     s = Settings(
         buffer_w=300,
@@ -371,7 +371,7 @@ def test_power_breakdown_adds_up() -> None:
 
 
 def test_offline_battery_is_neither_reserved_nor_discharged() -> None:
-    from custom_components.tesla_solar_charger.control import power_breakdown
+    from custom_components.tesla_sun_charge.control import power_breakdown
 
     s = Settings(
         battery_min_soc=0,

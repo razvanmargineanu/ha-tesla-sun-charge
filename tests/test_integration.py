@@ -20,7 +20,7 @@ from pytest_homeassistant_custom_component.common import (
     async_mock_service,
 )
 
-from custom_components.tesla_solar_charger.const import (
+from custom_components.tesla_sun_charge.const import (
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_CHARGING_POSITIVE,
     CONF_BATTERY_POWER,

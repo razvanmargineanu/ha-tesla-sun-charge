@@ -197,7 +197,7 @@ class SolarChargerConfigFlow(ConfigFlow, domain=DOMAIN):
             errors = _validate(self.hass, user_input, (CONF_CHARGER_POWER, CONF_CHARGER_VIN))
             if not errors:
                 self._data.update(user_input)
-                return self.async_create_entry(title="Solar Charger", data=self._data)
+                return self.async_create_entry(title="Tesla Sun Charge", data=self._data)
         values = user_input or self._suggested
         return self.async_show_form(
             step_id="charger",

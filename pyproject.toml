@@ -1,5 +1,5 @@
 [project]
-name = "tesla-solar-charger"
+name = "ha-tesla-sun-charge"
 version = "0.1.0"
 description = "Home Assistant integration: charge Teslas from solar surplus"
 requires-python = ">=3.14"

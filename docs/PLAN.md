@@ -1,4 +1,4 @@
-# Tesla Solar Charger: Plan
+# HA Tesla Sun Charge: Plan
 
 Status: **draft for review** (rewritten 2026-12-08 for a Python Home Assistant integration).
 
@@ -28,7 +28,7 @@ charging targets as cheaply as possible otherwise.
 │  (later) ESPHome tesla-ble ─ same car controls over Bluetooth, no API cost     │
 │  recorder ───────────────── history for forecasts (purge_keep_days: 30)        │
 │                                                                                │
-│  ┌──────────── custom integration: tesla_solar_charger ─────────────┐          │
+│  ┌──────────── custom integration: tesla_sun_charge ─────────────┐          │
 │  │ reads states directly · control loop every 30 s · planner        │          │
 │  │ calls services: switch.turn_on/off, number.set_value             │          │
 │  │ exposes entities: modes, settings, status, plan, targets         │          │
@@ -47,7 +47,7 @@ charging targets as cheaply as possible otherwise.
 | **Charging targets as a calendar** | Each car gets a **calendar entity**. A target is an event at the target time named e.g. `80%`. HA's calendar UI already supports one-off and **recurring** events, so we need no custom editor. |
 | **History from HA's recorder** | Consumption, PV and battery history come from the recorder (states for 30 days, long-term hourly statistics beyond). No duplicate storage. |
 | **Car control through Tesla Fleet first, Bluetooth later** | Fleet works today. Commands are rate-limited (amps only on change, start/stop ≤ once per minute) to keep Tesla's per-request costs low. An ESP32 with ESPHome tesla-ble can be added later as a free local path; the integration then prefers it. |
-| **Distribution through HACS** | HACS is already installed. It needs a **public** GitHub repo. Alternative: copy `custom_components/tesla_solar_charger` into HA's `/config/custom_components` (Samba/SSH) and restart. |
+| **Distribution through HACS** | HACS is already installed. It needs a **public** GitHub repo. Alternative: copy `custom_components/tesla_sun_charge` into HA's `/config/custom_components` (Samba/SSH) and restart. |
 
 ## 3. Inputs
 
@@ -200,7 +200,7 @@ restart. Tested on the real inverter before it's enabled.
 ## 8. Repository layout
 
 ```
-custom_components/tesla_solar_charger/
+custom_components/tesla_sun_charge/
   manifest.json, const.py, __init__.py   setup, platforms, unload
   config_flow.py                         site setup, options, car subentries (+ reconfigure)
   car_mapping.py                         device → entities via translation keys (Fleet, ESPHome)

@@ -6,7 +6,7 @@ from datetime import timedelta
 
 import pytest
 
-from custom_components.tesla_solar_charger.car_mapping import (
+from custom_components.tesla_sun_charge.car_mapping import (
     RegistryEntry,
     Role,
     is_vin,
@@ -14,7 +14,7 @@ from custom_components.tesla_solar_charger.car_mapping import (
     missing_roles,
     vin_from_identifiers,
 )
-from custom_components.tesla_solar_charger.const import (
+from custom_components.tesla_sun_charge.const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_CHARGER_POWER,
@@ -22,9 +22,9 @@ from custom_components.tesla_solar_charger.const import (
     CONF_GRID_POWER,
     CONF_PV_POWER,
 )
-from custom_components.tesla_solar_charger.discovery import Candidate, EnergyAnchors, suggest
-from custom_components.tesla_solar_charger.energy import energy_kwh, split_car_power
-from custom_components.tesla_solar_charger.sources import (
+from custom_components.tesla_sun_charge.discovery import Candidate, EnergyAnchors, suggest
+from custom_components.tesla_sun_charge.energy import energy_kwh, split_car_power
+from custom_components.tesla_sun_charge.sources import (
     Kind,
     ValueSource,
     parse_bool,

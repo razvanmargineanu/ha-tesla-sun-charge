@@ -1,4 +1,4 @@
-"""Tesla Solar Charger: charge Teslas from solar surplus."""
+"""Tesla Sun Charge: charge Teslas from solar surplus."""
 
 from __future__ import annotations
 

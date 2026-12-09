@@ -1,4 +1,4 @@
-# Example dashboard for Tesla Solar Charger.
+# Example dashboard for HA Tesla Sun Charge.
 #
 # Settings -> Dashboards -> Add dashboard -> "New dashboard from scratch",
 # open it, then pencil -> three dots -> "Raw configuration editor" and paste this.
@@ -7,10 +7,10 @@
 #   my_car                 -> your car's name as the Tesla Fleet integration created it
 #   sensor.inverter_*      -> your inverter's sensors (grid, solar, battery power/SoC/temperature)
 #   sensor.tesla_wall_connector_* -> already right if you use the Tesla Wall Connector integration
-#   sensor.solar_charger_*  -> created by this integration, usually right as is
+#   sensor.tesla_sun_charge_* -> created by this integration, usually right as is
 #
 # The "Live power" card needs power-flow-card-plus (install it from HACS, category Dashboard).
-title: Solar Charger
+title: Tesla Sun Charge
 views:
 - title: Car
   path: car
@@ -24,7 +24,7 @@ views:
       heading: My car
       icon: mdi:car-electric
     - type: button
-      entity: button.my_car_solar_charging_charge_now
+      entity: button.my_car_sun_charge_charge_now
       name: Charge now
       icon: mdi:ev-plug-type2
       show_state: false
@@ -33,14 +33,14 @@ views:
         action: perform-action
         perform_action: button.press
         target:
-          entity_id: button.my_car_solar_charging_charge_now
+          entity_id: button.my_car_sun_charge_charge_now
         confirmation:
           text: Start charging My car at full current now? It switches to Max mode and charges to the car's charge limit.
       grid_options:
         columns: 6
         rows: 2
     - type: button
-      entity: button.my_car_solar_charging_stop_charging
+      entity: button.my_car_sun_charge_stop_charging
       name: Stop charging
       icon: mdi:stop-circle-outline
       show_state: false
@@ -49,14 +49,14 @@ views:
         action: perform-action
         perform_action: button.press
         target:
-          entity_id: button.my_car_solar_charging_stop_charging
+          entity_id: button.my_car_sun_charge_stop_charging
         confirmation:
           text: Stop charging now? The car switches to Manual mode.
       grid_options:
         columns: 6
         rows: 2
     - type: tile
-      entity: select.my_car_solar_charging_charge_mode
+      entity: select.my_car_sun_charge_charge_mode
       name: Charge mode
       features:
       - type: select-options
@@ -71,7 +71,7 @@ views:
     - type: markdown
       grid_options:
         columns: 12
-      content: '**Why:** {{ states(''sensor.my_car_solar_charging_reason'') }}'
+      content: '**Why:** {{ states(''sensor.my_car_sun_charge_reason'') }}'
     - type: tile
       entity: sensor.my_car_battery_level
       name: Car battery
@@ -86,7 +86,7 @@ views:
       grid_options:
         columns: 6
     - type: tile
-      entity: sensor.my_car_solar_charging_target_current
+      entity: sensor.my_car_sun_charge_target_current
       name: Target current
       grid_options:
         columns: 6
@@ -101,7 +101,7 @@ views:
       grid_options:
         columns: 6
     - type: tile
-      entity: switch.solar_charger_control_cars
+      entity: switch.tesla_sun_charge_control_cars
       name: Control cars (off = dry run)
       color: red
       features:
@@ -117,9 +117,9 @@ views:
       grid_options:
         columns: 12
       content: |-
-        {% macro kw(w) %}{{ '%.1f' % (w / 1000) }} kW{% endmacro %}{% set pv = states('sensor.inverter_pv_power_total') | float(0) %}{% set grid = states('sensor.inverter_meter_active_power') | float(0) %}{% set house = states('sensor.solar_charger_house_consumption_without_cars') | float(0) %}{% set car = states('sensor.solar_charger_car_charging_power') | float(0) %}**What's happening:** the sun makes {{ kw(pv) }} and the house uses {{ kw(house) }}{% if car > 50 %}, the car {{ kw(car) }}{% endif %}. {% if grid > 50 %}{{ kw(grid) }} goes to the grid.{% elif grid < -50 %}{{ kw(-grid) }} comes from the grid.{% else %}Nothing goes to or from the grid.{% endif %}
+        {% macro kw(w) %}{{ '%.1f' % (w / 1000) }} kW{% endmacro %}{% set pv = states('sensor.inverter_pv_power_total') | float(0) %}{% set grid = states('sensor.inverter_meter_active_power') | float(0) %}{% set house = states('sensor.tesla_sun_charge_house_consumption_without_cars') | float(0) %}{% set car = states('sensor.tesla_sun_charge_car_charging_power') | float(0) %}**What's happening:** the sun makes {{ kw(pv) }} and the house uses {{ kw(house) }}{% if car > 50 %}, the car {{ kw(car) }}{% endif %}. {% if grid > 50 %}{{ kw(grid) }} goes to the grid.{% elif grid < -50 %}{{ kw(-grid) }} comes from the grid.{% else %}Nothing goes to or from the grid.{% endif %}
 
-        **Home battery:** {{ states('sensor.solar_charger_home_battery_explanation') }}
+        **Home battery:** {{ states('sensor.tesla_sun_charge_home_battery_explanation') }}
     - type: custom:power-flow-card-plus
       title: Live power
       watt_threshold: 1000
@@ -146,18 +146,18 @@ views:
         home:
           name: Home
         individual:
-        - entity: sensor.solar_charger_car_charging_power
+        - entity: sensor.tesla_sun_charge_car_charging_power
           name: Car
           icon: mdi:car-electric
           color: '#e53935'
           display_zero: true
     - type: tile
-      entity: sensor.solar_charger_power_available_for_cars
+      entity: sensor.tesla_sun_charge_power_available_for_cars
       name: Available for car
       grid_options:
         columns: 6
     - type: tile
-      entity: sensor.solar_charger_home_battery_status
+      entity: sensor.tesla_sun_charge_home_battery_status
       name: Home battery
       grid_options:
         columns: 6
@@ -167,7 +167,7 @@ views:
       content: |-
         <details><summary><ha-icon icon="mdi:calculator-variant-outline"></ha-icon> How is "available for car" worked out?</summary>
 
-        {% set a = 'sensor.solar_charger_power_available_for_cars' %}{% set n = {'grid_export':'Grid export (− = import)','solar_cars_charging':'Solar-charging cars already use','battery_charging':'Home battery charging (− = discharging)','battery_reserve':'Kept for home battery (below its min SoC)','battery_discharge_to_cars':'Home battery allowed to cars','buffer':'Buffer'} %}**Available for car = {{ states(a) | int }} W**
+        {% set a = 'sensor.tesla_sun_charge_power_available_for_cars' %}{% set n = {'grid_export':'Grid export (− = import)','solar_cars_charging':'Solar-charging cars already use','battery_charging':'Home battery charging (− = discharging)','battery_reserve':'Kept for home battery (below its min SoC)','battery_discharge_to_cars':'Home battery allowed to cars','buffer':'Buffer'} %}**Available for car = {{ states(a) | int }} W**
         {% for k, label in n.items() if state_attr(a, k) is not none %}
         - {{ label }}: {{ state_attr(a, k) }} W{% endfor %}
 
@@ -250,19 +250,19 @@ views:
         name: Grid (+export / −import)
       - entity: sensor.inverter_battery_power
         name: Battery (+discharge / −charge)
-      - entity: sensor.solar_charger_house_consumption_without_cars
+      - entity: sensor.tesla_sun_charge_house_consumption_without_cars
         name: House
-      - entity: sensor.solar_charger_car_charging_power
+      - entity: sensor.tesla_sun_charge_car_charging_power
         name: Car
     - type: history-graph
       title: Car charging by source (W)
       hours_to_show: 24
       entities:
-      - entity: sensor.solar_charger_car_charging_from_solar
+      - entity: sensor.tesla_sun_charge_car_charging_from_solar
         name: From solar
-      - entity: sensor.solar_charger_car_charging_from_home_battery
+      - entity: sensor.tesla_sun_charge_car_charging_from_home_battery
         name: From home battery
-      - entity: sensor.solar_charger_car_charging_from_grid
+      - entity: sensor.tesla_sun_charge_car_charging_from_grid
         name: From grid
     - type: history-graph
       title: Battery levels (%)
@@ -303,11 +303,11 @@ views:
       stat_types:
       - change
       entities:
-      - entity: sensor.solar_charger_car_energy_from_solar
+      - entity: sensor.tesla_sun_charge_car_energy_from_solar
         name: Solar
-      - entity: sensor.solar_charger_car_energy_from_home_battery
+      - entity: sensor.tesla_sun_charge_car_energy_from_home_battery
         name: Home battery
-      - entity: sensor.solar_charger_car_energy_from_grid
+      - entity: sensor.tesla_sun_charge_car_energy_from_grid
         name: Grid
 - title: Settings
   path: settings
@@ -321,7 +321,7 @@ views:
       heading: Control & settings
       icon: mdi:tune
     - type: tile
-      entity: switch.solar_charger_control_cars
+      entity: switch.tesla_sun_charge_control_cars
       name: Control cars (off = dry run)
       color: red
       features:
@@ -329,7 +329,7 @@ views:
       grid_options:
         columns: 12
     - type: tile
-      entity: number.solar_charger_power_buffer
+      entity: number.tesla_sun_charge_power_buffer
       name: Power buffer
       features:
       - type: numeric-input
@@ -337,7 +337,7 @@ views:
       grid_options:
         columns: 6
     - type: tile
-      entity: number.solar_charger_home_battery_minimum_soc
+      entity: number.tesla_sun_charge_home_battery_minimum_soc
       name: Battery min SoC
       features:
       - type: numeric-input
@@ -345,7 +345,7 @@ views:
       grid_options:
         columns: 6
     - type: tile
-      entity: number.solar_charger_home_battery_charging_reserve
+      entity: number.tesla_sun_charge_home_battery_charging_reserve
       name: Battery charging reserve
       features:
       - type: numeric-input
@@ -353,7 +353,7 @@ views:
       grid_options:
         columns: 6
     - type: tile
-      entity: number.solar_charger_home_battery_max_discharge_to_cars
+      entity: number.tesla_sun_charge_home_battery_max_discharge_to_cars
       name: Battery max to car
       features:
       - type: numeric-input
@@ -361,14 +361,14 @@ views:
       grid_options:
         columns: 6
     - type: tile
-      entity: switch.solar_charger_use_home_battery_for_cars_during_the_day
+      entity: switch.tesla_sun_charge_use_home_battery_for_cars_during_the_day
       name: Battery → car during day
       features:
       - type: toggle
       grid_options:
         columns: 12
     - type: tile
-      entity: number.solar_charger_start_delay
+      entity: number.tesla_sun_charge_start_delay
       name: Start delay
       features:
       - type: numeric-input
@@ -376,7 +376,7 @@ views:
       grid_options:
         columns: 6
     - type: tile
-      entity: number.solar_charger_stop_delay
+      entity: number.tesla_sun_charge_stop_delay
       name: Stop delay
       features:
       - type: numeric-input
@@ -402,7 +402,7 @@ views:
       heading: 'My car: Auto mode'
       icon: mdi:car-cog
     - type: tile
-      entity: number.my_car_solar_charging_minimum_soc
+      entity: number.my_car_sun_charge_minimum_soc
       name: Min SoC (full speed below)
       features:
       - type: numeric-input
@@ -410,7 +410,7 @@ views:
       grid_options:
         columns: 6
     - type: tile
-      entity: number.my_car_solar_charging_maximum_soc
+      entity: number.my_car_sun_charge_maximum_soc
       name: Max SoC (solar)
       features:
       - type: numeric-input

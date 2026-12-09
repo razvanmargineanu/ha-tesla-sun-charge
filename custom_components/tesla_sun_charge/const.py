@@ -1,11 +1,11 @@
-"""Constants for Tesla Solar Charger."""
+"""Constants for Tesla Sun Charge."""
 
 from __future__ import annotations
 
 from datetime import timedelta
 from typing import Final
 
-DOMAIN: Final = "tesla_solar_charger"
+DOMAIN: Final = "tesla_sun_charge"
 
 UPDATE_INTERVAL: Final = timedelta(seconds=30)
 GRID_MAX_AGE: Final = timedelta(minutes=2)

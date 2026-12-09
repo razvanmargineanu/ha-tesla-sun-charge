@@ -52,7 +52,7 @@
       "entity_not_found": "This entity does not exist."
     },
     "abort": {
-      "already_configured": "Tesla Solar Charger is already set up. Use Configure to change it."
+      "already_configured": "Tesla Sun Charge is already set up. Use Configure to change it."
     }
   },
   "options": {

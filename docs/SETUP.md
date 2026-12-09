@@ -7,7 +7,7 @@ Tesla Fleet API (step 2), which needs a domain and a few forms at Tesla.
 - [1. Your meter and inverter in Home Assistant](#1-your-meter-and-inverter-in-home-assistant)
 - [2. Tesla Fleet (car data and commands)](#2-tesla-fleet-car-data-and-commands)
 - [3. Tesla Wall Connector (recommended)](#3-tesla-wall-connector-recommended)
-- [4. Install Tesla Solar Charger](#4-install-tesla-solar-charger)
+- [4. Install HA Tesla Sun Charge](#4-install-ha-tesla-sun-charge)
 - [5. Run the setup assistant](#5-run-the-setup-assistant)
 - [6. Add your car](#6-add-your-car)
 - [7. Try it in dry run, then switch it on](#7-try-it-in-dry-run-then-switch-it-on)
@@ -121,20 +121,20 @@ If the Wall Connector is also on your Tesla account, Tesla Fleet adds a **Vehicl
 that shows the VIN of the car on the charger. Use it in step 5: it tells which car is plugged
 in, even while that car sleeps and reports "unknown".
 
-## 4. Install Tesla Solar Charger
+## 4. Install HA Tesla Sun Charge
 
 **HACS** (in newer Home Assistant versions it may be built in as *Marketplace*):
 
-1. ⋮ → **Custom repositories** → add `https://github.com/razvanmargineanu/tesla-solar-charger`,
+1. ⋮ → **Custom repositories** → add `https://github.com/razvanmargineanu/ha-tesla-sun-charge`,
    type **Integration**.
-2. Search for **Tesla Solar Charger**, download it, and restart Home Assistant.
+2. Search for **HA Tesla Sun Charge**, download it, and restart Home Assistant.
 
-**Manually**: copy `custom_components/tesla_solar_charger` into your HA
+**Manually**: copy `custom_components/tesla_sun_charge` into your HA
 `config/custom_components/` folder and restart.
 
 ## 5. Run the setup assistant
 
-**Settings → Devices & services → Add integration → Tesla Solar Charger.** Each step shows the
+**Settings → Devices & services → Add integration → Tesla Sun Charge.** Each step shows the
 live value of what you pick, so you can check it against your inverter's app.
 
 1. **Grid and solar**
@@ -176,12 +176,12 @@ Note the minimum: at 6 A on three phases the car needs about **4.1 kW** of spare
 
 Control starts **off**: the integration says what it would do but sends nothing.
 
-1. On the car's *Solar Charging* device set **Charge mode** to **Auto (solar)**.
+1. On the car's *Sun Charge* device set **Charge mode** to **Auto (solar)**.
 2. Watch **Reason** for a sunny hour. It explains every decision with numbers, for example
    *Not enough solar: surplus 3.8 kW, needs 4.1 kW to start at 6 A.*
 3. Check **Power available for cars**: its attributes show how the number adds up (grid export,
    battery, reserve, buffer). If it is far off, a sign is probably the wrong way round (step 5).
-4. When it looks right, turn on **Control cars** on the *Solar Charger* device.
+4. When it looks right, turn on **Control cars** on the *Tesla Sun Charge* device.
 
 The **Charge now** and **Stop charging** buttons work even in dry run.
 
@@ -199,7 +199,7 @@ works.
 
 ## Settings explained
 
-On the *Solar Charger* device:
+On the *Tesla Sun Charge* device:
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -212,7 +212,7 @@ On the *Solar Charger* device:
 | Use home battery for cars during the day | Off | Lets the battery add power to the car on almost-sunny-enough days. Starts 10 % above the minimum, stops at it, never at night. |
 | Home battery max discharge to cars | 0 W | How much the battery may add when the above is on. |
 
-On each car's *Solar Charging* device:
+On each car's *Sun Charge* device:
 
 | Setting | What it does |
 |---|---|

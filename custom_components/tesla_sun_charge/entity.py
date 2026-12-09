@@ -21,8 +21,8 @@ class SiteEntity(CoordinatorEntity[SolarChargerCoordinator]):
         self._attr_translation_key = key
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry_id)},
-            name="Solar Charger",
-            manufacturer="Tesla Solar Charger",
+            name="Tesla Sun Charge",
+            manufacturer="HA Tesla Sun Charge",
             entry_type=DeviceEntryType.SERVICE,
         )
 
@@ -39,8 +39,8 @@ class CarEntity(CoordinatorEntity[SolarChargerCoordinator]):
         self._attr_translation_key = key
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, car.subentry_id)},
-            name=f"{car.title} Solar Charging",
-            manufacturer="Tesla Solar Charger",
+            name=f"{car.title} Sun Charge",
+            manufacturer="HA Tesla Sun Charge",
             entry_type=DeviceEntryType.SERVICE,
         )
 

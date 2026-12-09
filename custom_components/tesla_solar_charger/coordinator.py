@@ -335,7 +335,7 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         unit = st.attributes.get("unit_of_measurement") or UnitOfTemperature.CELSIUS
         try:
             return TemperatureConverter.convert(value, unit, UnitOfTemperature.CELSIUS)
-        except (HomeAssistantError, ValueError):
+        except HomeAssistantError, ValueError:
             return None
 
     def _charger_vin(self, now: datetime) -> str | None:

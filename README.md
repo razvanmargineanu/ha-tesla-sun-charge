@@ -24,6 +24,8 @@ integrations already use.
   with start/stop delays, a power buffer, and the switch-on/off thresholds you'd expect.
 - **Home battery aware**: power going into the battery can go to the car instead. The battery
   keeps a charging reserve below its minimum SoC and can optionally feed the cars during the day.
+  With its voltage sensor set, a battery the inverter can't see (0 V, e.g. when too cold) is left
+  out entirely, and a *Home battery explanation* sensor says what it's doing and why.
 - **Several cars on one Wall Connector**: the Wall Connector's VIN sensor tells which car is
   plugged in, and priorities decide who goes first.
 - **Where the charge came from**: live power and energy counters for car charging from solar,
@@ -60,6 +62,7 @@ restart Home Assistant.
 2. Confirm the detected **grid and solar** sensors. Tick *Grid power is positive when exporting*
    if your meter shows export as positive. The dialog shows the current readings to help.
 3. Confirm the **home battery** sensors and enter its usable capacity, or skip if you have none.
+   The voltage and temperature sensors are optional; they let it spot an offline or cold battery.
 4. Confirm the **charger** sensors (Wall Connector power and the plugged-in VIN sensor).
 5. On the integration page press **Add car**, pick your car, and check min/max current and phases.
 
@@ -79,6 +82,7 @@ Then on the car's *Solar Charging* device:
 | | Home battery minimum SoC, charging reserve, max discharge to cars, use home battery for cars during the day | Battery usage |
 | | Power available for cars, house consumption without cars, car charging power (+ from solar / home battery / grid) | Live power |
 | | Car energy from solar / home battery / grid | Energy counters (kWh) |
+| | Home battery status, home battery explanation | Charging / discharging / idle / offline, with a sentence on why and what it means for the cars |
 | *Car* Solar Charging | Charge mode (select) | Off / Manual / Auto / Max |
 | | Minimum SoC, maximum SoC | Auto mode limits |
 | | Status, target current | What it does, in short |

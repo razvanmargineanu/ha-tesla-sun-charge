@@ -25,6 +25,8 @@ from custom_components.tesla_solar_charger.const import (
     CONF_BATTERY_CHARGING_POSITIVE,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
+    CONF_BATTERY_TEMPERATURE,
+    CONF_BATTERY_VOLTAGE,
     CONF_CHARGER_POWER,
     CONF_CHARGER_VIN,
     CONF_DEVICE_ID,
@@ -50,6 +52,8 @@ BATTERY = "sensor.battery_power"
 SOC = "sensor.battery_soc"
 WC_POWER = "sensor.wc_power"
 WC_VIN = "sensor.wc_vin"
+BATT_V = "sensor.battery_voltage"
+BATT_T = "sensor.battery_temperature"
 
 CAR = {
     "plugged": "binary_sensor.car_charge_cable",
@@ -84,6 +88,8 @@ SITE_DATA = {
     CONF_BATTERY_CHARGING_POSITIVE: False,
     CONF_BATTERY_SOC: SOC,
     CONF_BATTERY_CAPACITY: 20,
+    CONF_BATTERY_VOLTAGE: BATT_V,
+    CONF_BATTERY_TEMPERATURE: BATT_T,
     CONF_CHARGER_POWER: WC_POWER,
     CONF_CHARGER_VIN: WC_VIN,
 }
@@ -217,7 +223,9 @@ async def test_setup_assistant_full_flow(hass: HomeAssistant) -> None:
         result["flow_id"], {CONF_CHARGER_POWER: WC_POWER, CONF_CHARGER_VIN: WC_VIN}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == SITE_DATA
+    assert result["data"] == {
+        k: v for k, v in SITE_DATA.items() if k not in (CONF_BATTERY_VOLTAGE, CONF_BATTERY_TEMPERATURE)
+    }
 
 
 async def test_setup_assistant_rejects_missing_entity(hass: HomeAssistant) -> None:
@@ -673,3 +681,29 @@ async def test_car_change_updates_status_right_away(hass: HomeAssistant, fleet_c
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))  # past the 1 s cooldown
     await hass.async_block_till_done()
     assert hass.states.get(status).state == "max_mode"
+
+
+async def test_offline_home_battery_is_not_counted(hass: HomeAssistant) -> None:
+    # Battery at 19 % (under min 20 %), 0 W, 0 V and cold: offline.
+    set_site(hass, 3000, battery_w=0, soc=19)
+    hass.states.async_set(BATT_V, "0.0", {"unit_of_measurement": "V"})
+    hass.states.async_set(BATT_T, "1.8", {"unit_of_measurement": "°C"})
+    entry = await setup_entry(hass)
+    data = entry.runtime_data
+    await data.async_refresh()
+    await hass.async_block_till_done()
+    assert data.data.site.battery_offline is True
+    assert data.data.breakdown == {"grid_export": 3000, "solar_cars_charging": 0, "buffer": 0}
+    state = hass.states.get(eid(hass, "sensor", "home_battery_state"))
+    assert state.state == "offline"
+    assert state.attributes["temperature_c"] == 1.8
+    assert state.attributes["voltage"] == 0.0
+    text = hass.states.get(eid(hass, "sensor", "home_battery_explanation")).state
+    assert text.startswith("Offline") and "1.8 °C" in text
+
+    # Back online: 418 V, charging 2 kW.
+    hass.states.async_set(BATT_V, "418", {"unit_of_measurement": "V"})
+    hass.states.async_set(BATTERY, "-2000", {"unit_of_measurement": "W"})
+    await data.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(eid(hass, "sensor", "home_battery_state")).state == "charging"

@@ -8,7 +8,17 @@ from __future__ import annotations
 from datetime import datetime
 import math
 
-from .control import CHARGE_LIMIT_HYSTERESIS, Action, CarState, Decision, Mode, Reason
+from .control import (
+    CHARGE_LIMIT_HYSTERESIS,
+    DAYTIME_DISCHARGE_START_MARGIN,
+    Action,
+    CarState,
+    Decision,
+    Mode,
+    Reason,
+    Settings,
+    SiteState,
+)
 
 MAX_LENGTH = 255  # Home Assistant's limit for a state
 
@@ -108,3 +118,58 @@ def explain(decision: Decision, car: CarState, now: datetime, *, control_enabled
     if not control_enabled and acts and car.mode != Mode.MANUAL:
         text += " Dry run: nothing sent (turn on Control cars)."
     return text[:MAX_LENGTH]
+
+
+# Home battery ---------------------------------------------------------------
+
+BATTERY_IDLE_W = 50  # below this either way, the battery is idle
+BATTERY_COLD_C = 5.0  # lithium batteries charge slowly or not at all below this
+
+BATTERY_STATES = ("offline", "charging", "discharging", "idle", "unknown")
+
+
+def explain_battery(site: SiteState, settings: Settings, discharge_active: bool) -> tuple[str, str]:
+    """The home battery's state and a sentence on what it means for the cars."""
+    temp = site.battery_temp_c
+    cold = temp is not None and temp < BATTERY_COLD_C
+    cold_text = f" It's {temp:.1f} °C; batteries often protect themselves near 0 °C." if cold else ""
+    if site.battery_offline:
+        text = (
+            "Offline: the inverter sees 0 V from the battery, so it can't charge or discharge. "
+            "Nothing is held back for it or expected from it." + cold_text
+        )
+        return "offline", text[:MAX_LENGTH]
+    if site.battery_w is None:
+        return "unknown", "No reading from the home battery."
+    w = site.battery_w
+    soc = site.battery_soc
+    at = "" if soc is None else f" at {round(soc)}%"
+    below = soc is not None and soc < settings.battery_min_soc
+    minimum = f"{round(settings.battery_min_soc)}%"
+    if w > BATTERY_IDLE_W:
+        text = f"Charging {fmt_power(w)}{at}."
+        kept = min(settings.battery_reserve_w, w)
+        if below and kept > 0:
+            text += (
+                f" It's under its {minimum} minimum, so {fmt_power(kept)} stays with it; the cars may take the rest."
+            )
+        else:
+            text += " The cars may take this power instead."
+        state = "charging"
+    elif w < -BATTERY_IDLE_W:
+        text = f"Supplying {fmt_power(-w)}{at}."
+        state = "discharging"
+    else:
+        text = f"Idle{at}."
+        if below:
+            why = f"probably too cold ({temp:.1f} °C)" if cold else "the inverter isn't charging it"
+            text += f" Under its {minimum} minimum but not charging ({why}), so nothing is held back for it."
+            cold_text = ""
+        state = "idle"
+    if discharge_active:
+        start = round(settings.battery_min_soc + DAYTIME_DISCHARGE_START_MARGIN)
+        text += (
+            f" Up to {fmt_power(settings.battery_max_discharge_w)} of it is counted for the cars "
+            f"(daytime, started above {start}%, stops at {minimum})."
+        )
+    return state, (text + cold_text)[:MAX_LENGTH]

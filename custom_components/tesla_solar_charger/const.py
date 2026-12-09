@@ -25,6 +25,8 @@ CONF_BATTERY_POWER: Final = "battery_power"
 CONF_BATTERY_CHARGING_POSITIVE: Final = "battery_charging_positive"
 CONF_BATTERY_SOC: Final = "battery_soc"
 CONF_BATTERY_CAPACITY: Final = "battery_capacity"
+CONF_BATTERY_VOLTAGE: Final = "battery_voltage"
+CONF_BATTERY_TEMPERATURE: Final = "battery_temperature"
 CONF_CHARGER_POWER: Final = "charger_power"
 CONF_CHARGER_VIN: Final = "charger_vin"
 

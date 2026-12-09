@@ -66,6 +66,9 @@ class SiteState:
     battery_w: float | None = None
     battery_soc: float | None = None
     is_daytime: bool = False
+    # The inverter sees no battery (0 V): it can neither charge nor discharge.
+    battery_offline: bool = False
+    battery_temp_c: float | None = None
 
 
 @dataclass(frozen=True)
@@ -172,7 +175,7 @@ def power_breakdown(
         "grid_export": -site.grid_w,
         "solar_cars_charging": sum(c.power_w for c in cars if c.charging and solar_controlled(c)),
     }
-    if site.battery_w is not None:
+    if site.battery_w is not None and not site.battery_offline:
         # Power going into the battery may go to the car instead; power
         # coming out of it must not be counted for the car.
         parts["battery_charging"] = site.battery_w
@@ -211,6 +214,7 @@ class Controller:
             not settings.battery_discharge_to_cars
             or not site.is_daytime
             or site.battery_soc is None
+            or site.battery_offline
             or settings.battery_max_discharge_w <= 0
         ) or site.battery_soc <= settings.battery_min_soc:
             self._battery_discharge_active = False

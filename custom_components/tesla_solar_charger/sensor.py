@@ -23,7 +23,7 @@ from .const import SET_CONTROL_ENABLED
 from .control import Action, Reason
 from .coordinator import ENERGY_SOURCES, CarRuntime, Snapshot, SolarChargerCoordinator
 from .entity import CarEntity, SiteEntity
-from .explain import MAX_LENGTH, explain
+from .explain import BATTERY_STATES, MAX_LENGTH, explain, explain_battery
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -65,6 +65,8 @@ async def async_setup_entry(
         [
             *(SitePowerSensor(coordinator, d) for d in SITE_POWER),
             *(CarEnergySensor(coordinator, src) for src in ENERGY_SOURCES),
+            BatteryStatusSensor(coordinator),
+            BatteryReasonSensor(coordinator),
         ]
     )
     for car in coordinator.cars.values():
@@ -99,6 +101,56 @@ class SitePowerSensor(SiteEntity, SensorEntity):
         if self.entity_description.key != "available_power" or data is None or data.breakdown is None:
             return None
         return {k: round(v) for k, v in data.breakdown.items()}
+
+
+def _battery(data: Snapshot | None) -> tuple[str, str] | None:
+    if data is None or data.site is None or data.settings is None:
+        return None
+    return explain_battery(data.site, data.settings, data.battery_discharge_active)
+
+
+class BatteryStatusSensor(SiteEntity, SensorEntity):
+    """Home battery: charging, discharging, idle or offline."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = list(BATTERY_STATES)
+    _attr_icon = "mdi:home-battery-outline"
+
+    def __init__(self, coordinator: SolarChargerCoordinator) -> None:
+        super().__init__(coordinator, "home_battery_state")
+
+    @property
+    def native_value(self) -> str | None:
+        battery = _battery(self.coordinator.data)
+        return battery[0] if battery else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        data = self.coordinator.data
+        if data is None or data.site is None:
+            return None
+        return {
+            "power_w": data.site.battery_w,
+            "soc": data.site.battery_soc,
+            "voltage": data.battery_voltage,
+            "temperature_c": None if data.site.battery_temp_c is None else round(data.site.battery_temp_c, 1),
+            "offline": data.site.battery_offline,
+            "discharge_to_cars": data.battery_discharge_active,
+        }
+
+
+class BatteryReasonSensor(SiteEntity, SensorEntity):
+    """What the home battery is doing and what it means for the cars."""
+
+    _attr_icon = "mdi:comment-question-outline"
+
+    def __init__(self, coordinator: SolarChargerCoordinator) -> None:
+        super().__init__(coordinator, "home_battery_explanation")
+
+    @property
+    def native_value(self) -> str | None:
+        battery = _battery(self.coordinator.data)
+        return battery[1] if battery else None
 
 
 class CarEnergySensor(SiteEntity, RestoreSensor):

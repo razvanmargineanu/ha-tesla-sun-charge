@@ -42,6 +42,8 @@ from .const import (
     CONF_BATTERY_CHARGING_POSITIVE,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
+    CONF_BATTERY_TEMPERATURE,
+    CONF_BATTERY_VOLTAGE,
     CONF_CAR_BATTERY_CAPACITY,
     CONF_CHARGER_POWER,
     CONF_CHARGER_VIN,
@@ -95,6 +97,8 @@ def _battery_schema() -> vol.Schema:
             vol.Optional(CONF_BATTERY_CAPACITY): NumberSelector(
                 NumberSelectorConfig(min=0, max=500, step=0.1, unit_of_measurement="kWh", mode=NumberSelectorMode.BOX)
             ),
+            vol.Optional(CONF_BATTERY_VOLTAGE): ANY_SENSOR,
+            vol.Optional(CONF_BATTERY_TEMPERATURE): ANY_SENSOR,
         }
     )
 
@@ -171,7 +175,11 @@ class SolarChargerConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_battery(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            errors = _validate(self.hass, user_input, (CONF_BATTERY_POWER, CONF_BATTERY_SOC))
+            errors = _validate(
+                self.hass,
+                user_input,
+                (CONF_BATTERY_POWER, CONF_BATTERY_SOC, CONF_BATTERY_VOLTAGE, CONF_BATTERY_TEMPERATURE),
+            )
             if not errors:
                 self._data.update(user_input)
                 return await self.async_step_charger()
@@ -214,6 +222,8 @@ class SolarChargerOptionsFlow(OptionsFlow):
                     CONF_PV_POWER,
                     CONF_BATTERY_POWER,
                     CONF_BATTERY_SOC,
+                    CONF_BATTERY_VOLTAGE,
+                    CONF_BATTERY_TEMPERATURE,
                     CONF_CHARGER_POWER,
                     CONF_CHARGER_VIN,
                 ),

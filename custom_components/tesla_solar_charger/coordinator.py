@@ -9,6 +9,7 @@ import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+from homeassistant.const import UnitOfTemperature
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, State, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
@@ -17,6 +18,7 @@ from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .car_mapping import (
     CHARGING_STATES,
@@ -30,6 +32,8 @@ from .const import (
     CONF_BATTERY_CHARGING_POSITIVE,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
+    CONF_BATTERY_TEMPERATURE,
+    CONF_BATTERY_VOLTAGE,
     CONF_CHARGER_POWER,
     CONF_CHARGER_VIN,
     CONF_DEVICE_ID,
@@ -78,7 +82,7 @@ from .control import (
     SiteState,
 )
 from .energy import PowerSplit, energy_kwh, split_car_power
-from .sources import Kind, ValueSource, parse_bool, resolve
+from .sources import Kind, ValueSource, parse_bool, parse_number, resolve
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -94,6 +98,9 @@ WATCHED_ROLES = (Role.PLUGGED_IN, Role.LOCATION, Role.SOC, Role.CHARGE_LIMIT, Ro
 
 # The Wall Connector's power above this means a car is charging.
 CHARGER_ACTIVE_W = 300.0
+
+# A battery voltage below this means the inverter has lost the battery.
+BATTERY_OFFLINE_V = 1.0
 
 # The Wall Connector's VIN sensor drops to "unknown" for a minute now and then
 # while the car is still plugged in. Keep the last VIN this long through that.
@@ -139,6 +146,9 @@ class Snapshot:
     available_w: float | None = None
     breakdown: dict[str, float] | None = None
     battery_discharge_active: bool = False
+    site: SiteState | None = None
+    settings: Settings | None = None
+    battery_voltage: float | None = None
     split: PowerSplit | None = None
     cars: dict[str, CarSnapshot] = field(default_factory=dict)
 
@@ -304,7 +314,29 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         pv = self._read(ValueSource(cfg.get(CONF_PV_POWER)), Kind.POWER, now, GRID_MAX_AGE)
         sun = self._state("sun.sun")
         daytime = sun is not None and sun.state == "above_horizon"
-        return SiteState(grid_w=grid, battery_w=battery_w, battery_soc=soc, is_daytime=daytime), pv
+        voltage = self.battery_voltage(now)
+        return SiteState(
+            grid_w=grid,
+            battery_w=battery_w,
+            battery_soc=soc,
+            is_daytime=daytime,
+            battery_offline=voltage is not None and voltage < BATTERY_OFFLINE_V,
+            battery_temp_c=self._temperature_c(cfg.get(CONF_BATTERY_TEMPERATURE)),
+        ), pv
+
+    def battery_voltage(self, now: datetime) -> float | None:
+        return self._read(ValueSource(self.config.get(CONF_BATTERY_VOLTAGE)), Kind.VOLTAGE, now)
+
+    def _temperature_c(self, entity_id: str | None) -> float | None:
+        st = self._state(entity_id)
+        value = parse_number(st.state) if st else None
+        if value is None:
+            return None
+        unit = st.attributes.get("unit_of_measurement") or UnitOfTemperature.CELSIUS
+        try:
+            return TemperatureConverter.convert(value, unit, UnitOfTemperature.CELSIUS)
+        except (HomeAssistantError, ValueError):
+            return None
 
     def _charger_vin(self, now: datetime) -> str | None:
         st = self._state(self.config.get(CONF_CHARGER_VIN))
@@ -404,7 +436,8 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         charger_vin = self._charger_vin(now)
         charger_w = self._read(ValueSource(self.config.get(CONF_CHARGER_POWER)), Kind.POWER, now, GRID_MAX_AGE)
         states = [self._read_car(c, now, charger_vin, charger_w) for c in self.cars.values()]
-        result = self.controller.decide(now, site, states, self._settings())
+        settings = self._settings()
+        result = self.controller.decide(now, site, states, settings)
 
         split = self._update_energy(now, site, pv, states)
 
@@ -412,6 +445,9 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
             available_w=result.available_w,
             breakdown=result.breakdown,
             battery_discharge_active=result.battery_discharge_active,
+            site=site,
+            settings=settings,
+            battery_voltage=self.battery_voltage(now),
             split=split,
         )
         enabled = bool(self.site_settings.get(SET_CONTROL_ENABLED))

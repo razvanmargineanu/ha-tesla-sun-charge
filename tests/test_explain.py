@@ -16,7 +16,7 @@ from custom_components.tesla_solar_charger.control import (
     Settings,
     SiteState,
 )
-from custom_components.tesla_solar_charger.explain import MAX_LENGTH, explain, fmt_power, fmt_wait
+from custom_components.tesla_solar_charger.explain import MAX_LENGTH, explain, explain_battery, fmt_power, fmt_wait
 
 NOW = datetime(2026, 6, 1, 12, tzinfo=UTC)
 
@@ -138,3 +138,31 @@ def test_charge_limit_hysteresis_is_explained() -> None:
     assert explain(d, c, NOW, control_enabled=True).startswith(
         "The car is at 58%, within 3% of its 60% charge limit: too little to start a charge for."
     )
+
+
+BATTERY_SETTINGS = Settings(battery_min_soc=20, battery_reserve_w=500, battery_max_discharge_w=1500)
+
+
+@pytest.mark.parametrize(
+    ("site", "discharge", "state", "contains"),
+    [
+        (
+            SiteState(grid_w=0, battery_w=0, battery_soc=19, battery_offline=True, battery_temp_c=1.8),
+            False,
+            "offline",
+            ["0 V", "1.8 °C"],
+        ),
+        (SiteState(grid_w=0, battery_w=2100, battery_soc=19), False, "charging", ["2.1 kW", "500 W stays"]),
+        (SiteState(grid_w=0, battery_w=2100, battery_soc=60), False, "charging", ["may take this power"]),
+        (SiteState(grid_w=0, battery_w=0, battery_soc=19, battery_temp_c=1.8), False, "idle", ["too cold (1.8 °C)"]),
+        (SiteState(grid_w=0, battery_w=0, battery_soc=19), False, "idle", ["isn't charging it"]),
+        (SiteState(grid_w=0, battery_w=-800, battery_soc=60), True, "discharging", ["800 W", "1.5 kW", "above 30%"]),
+        (SiteState(grid_w=0), False, "unknown", ["No reading"]),
+    ],
+)
+def test_explain_battery(site, discharge, state, contains) -> None:
+    got_state, text = explain_battery(site, BATTERY_SETTINGS, discharge)
+    assert got_state == state
+    for part in contains:
+        assert part in text
+    assert len(text) <= MAX_LENGTH

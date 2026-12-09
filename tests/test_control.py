@@ -368,3 +368,21 @@ def test_power_breakdown_adds_up() -> None:
         "buffer": -300,
     }
     assert sum(parts.values()) == -312
+
+
+def test_offline_battery_is_neither_reserved_nor_discharged() -> None:
+    from custom_components.tesla_solar_charger.control import power_breakdown
+
+    s = Settings(
+        battery_min_soc=0,
+        battery_reserve_w=500,
+        battery_discharge_to_cars=True,
+        battery_max_discharge_w=1500,
+    )
+    site = SiteState(grid_w=-3000, battery_w=0, battery_soc=19, is_daytime=True, battery_offline=True)
+    result = Controller().decide(T0, site, [], s)
+    assert result.battery_discharge_active is False
+    assert power_breakdown(site, [], s) == {"grid_export": 3000, "solar_cars_charging": 0, "buffer": 0}
+    # Same battery online: its 1.5 kW is counted.
+    online = SiteState(grid_w=-3000, battery_w=0, battery_soc=19, is_daytime=True)
+    assert Controller().decide(T0, online, [], s).available_w == 4500

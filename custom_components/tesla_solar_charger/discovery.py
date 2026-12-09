@@ -17,6 +17,8 @@ from homeassistant.helpers import entity_registry as er
 from .const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
+    CONF_BATTERY_TEMPERATURE,
+    CONF_BATTERY_VOLTAGE,
     CONF_CHARGER_POWER,
     CONF_CHARGER_VIN,
     CONF_GRID_POWER,
@@ -67,6 +69,14 @@ _RULES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ("battery_soc", "soc", "battery_level", "state_of_charge"),
         ("min", "max", "cutoff", "limit", "soh", "reset", "protection", "car", "vehicle", "phone"),
     ),
+    CONF_BATTERY_VOLTAGE: (
+        ("battery_voltage",),
+        ("cell", "max", "min", "limit", "pv", "grid", "car", "vehicle"),
+    ),
+    CONF_BATTERY_TEMPERATURE: (
+        ("battery_temperature", "battery_temp", "bms_temp"),
+        ("cell", "max", "min", "limit", "car", "vehicle", "phone"),
+    ),
 }
 
 
@@ -115,6 +125,13 @@ def suggest(candidates: Iterable[Candidate], anchors: EnergyAnchors) -> dict[str
     best(CONF_PV_POWER, is_power, anchors.solar, site)
     best(CONF_BATTERY_POWER, is_power, anchors.battery, site)
     best(CONF_BATTERY_SOC, is_soc, anchors.battery, site)
+    best(CONF_BATTERY_VOLTAGE, lambda c: c.device_class == "voltage" or c.unit == "V", anchors.battery, site)
+    best(
+        CONF_BATTERY_TEMPERATURE,
+        lambda c: c.device_class == "temperature" or (c.unit or "").endswith(("°C", "°F")),
+        anchors.battery,
+        site,
+    )
 
     # Charger: Wall Connector power (local integration first) and Fleet's VIN sensor.
     for c in cands:

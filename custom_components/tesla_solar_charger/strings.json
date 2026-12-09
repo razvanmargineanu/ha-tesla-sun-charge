@@ -22,13 +22,17 @@
           "battery_power": "Home battery power sensor",
           "battery_charging_positive": "Battery power is positive while charging",
           "battery_soc": "Home battery state of charge sensor",
-          "battery_capacity": "Usable battery capacity"
+          "battery_capacity": "Usable battery capacity",
+          "battery_voltage": "Home battery voltage sensor",
+          "battery_temperature": "Home battery temperature sensor"
         },
         "data_description": {
           "battery_power": "Optional. Leave empty if you have no home battery.",
           "battery_charging_positive": "Untick this if the sensor shows a negative value while the battery charges.",
           "battery_soc": "Battery level in %.",
-          "battery_capacity": "Usable energy of the home battery. Enter it by hand if the inverter reports a wrong value."
+          "battery_capacity": "Usable energy of the home battery. Enter it by hand if the inverter reports a wrong value.",
+          "battery_voltage": "Optional. If it reads 0 V, the battery is treated as offline: no power is held back for it or expected from it.",
+          "battery_temperature": "Optional. Shown on the dashboard and used to explain why a cold battery won't charge."
         }
       },
       "charger": {
@@ -65,7 +69,9 @@
           "battery_soc": "Home battery state of charge sensor",
           "battery_capacity": "Usable battery capacity",
           "charger_power": "Charger power sensor",
-          "charger_vin": "Plugged-in car VIN sensor"
+          "charger_vin": "Plugged-in car VIN sensor",
+          "battery_voltage": "Home battery voltage sensor",
+          "battery_temperature": "Home battery temperature sensor"
         },
         "data_description": {
           "grid_power": "Live power at the grid connection (your meter).",
@@ -76,7 +82,9 @@
           "battery_soc": "Battery level in %.",
           "battery_capacity": "Usable energy of the home battery. Enter it by hand if the inverter reports a wrong value.",
           "charger_power": "Optional. Measured power of the wallbox (e.g. Wall Connector total power). More accurate than the car's own value.",
-          "charger_vin": "Optional. Sensor with the VIN of the car currently on the Wall Connector (Tesla Fleet). Lets the integration know which car is plugged in."
+          "charger_vin": "Optional. Sensor with the VIN of the car currently on the Wall Connector (Tesla Fleet). Lets the integration know which car is plugged in.",
+          "battery_voltage": "Optional. If it reads 0 V, the battery is treated as offline: no power is held back for it or expected from it.",
+          "battery_temperature": "Optional. Shown on the dashboard and used to explain why a cold battery won't charge."
         }
       }
     },
@@ -256,6 +264,19 @@
       },
       "reason": {
         "name": "Reason"
+      },
+      "home_battery_state": {
+        "name": "Home battery status",
+        "state": {
+          "offline": "Offline",
+          "charging": "Charging",
+          "discharging": "Discharging",
+          "idle": "Idle",
+          "unknown": "Unknown"
+        }
+      },
+      "home_battery_explanation": {
+        "name": "Home battery explanation"
       }
     }
   }

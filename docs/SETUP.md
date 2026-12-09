@@ -1,0 +1,250 @@
+# Setup guide
+
+From nothing to a Tesla that charges on spare sun. Plan about an hour, most of it for the
+Tesla Fleet API (step 2), which needs a domain and a few forms at Tesla.
+
+- [What you need](#what-you-need)
+- [1. Your meter and inverter in Home Assistant](#1-your-meter-and-inverter-in-home-assistant)
+- [2. Tesla Fleet (car data and commands)](#2-tesla-fleet-car-data-and-commands)
+- [3. Tesla Wall Connector (recommended)](#3-tesla-wall-connector-recommended)
+- [4. Install Tesla Solar Charger](#4-install-tesla-solar-charger)
+- [5. Run the setup assistant](#5-run-the-setup-assistant)
+- [6. Add your car](#6-add-your-car)
+- [7. Try it in dry run, then switch it on](#7-try-it-in-dry-run-then-switch-it-on)
+- [8. Dashboard](#8-dashboard)
+- [Settings explained](#settings-explained)
+- [Troubleshooting](#troubleshooting)
+
+## What you need
+
+| | Required? | Why |
+|---|---|---|
+| A Tesla and a Tesla account | Required | The car is controlled through Tesla's Fleet API. |
+| Home Assistant 2025.8 or newer | Required | HA OS or Supervised makes step 2 easiest (NGINX add-on). |
+| A **grid power** sensor in HA | Required | Import/export at your meter, updated at least every 30 s. Usually from your inverter or smart meter integration. |
+| A domain name with HTTPS | Required | Tesla only accepts apps whose public key is hosted on a domain you control. A free DuckDNS name works. |
+| [HACS](https://hacs.xyz) | Recommended | Easiest way to install and update this integration. |
+| Solar power sensor | Optional | Better house-consumption numbers and the "charged from solar / battery / grid" split. |
+| Home battery power and SoC | Optional | Lets the car use power that would go into the battery, and protects the battery's minimum. |
+| Home battery voltage and temperature | Optional | Detects a battery the inverter can't see (0 V, e.g. when too cold) and explains why. |
+| Tesla Wall Connector Gen 3 on Wi-Fi | Recommended | Live charging power every few seconds, and which car is plugged in, even while it sleeps. Any other charger works too, using the car's own data. |
+
+## 1. Your meter and inverter in Home Assistant
+
+Install the integration for your inverter or meter (for example SolaX Modbus, Huawei Solar,
+SolarEdge, Fronius, Enphase, Shelly EM, a P1 / DSMR meter). Then check:
+
+1. **Grid power** shows import and export with opposite signs. Note which one is positive.
+   Switch on the kettle: the value should move towards import.
+2. It updates often. Open the sensor's history: you want a new value at least every 30 seconds.
+   A sensor that updates once a minute or less makes the charging follow the sun badly.
+3. If you have a home battery, find its **power** (and which sign means charging) and **SoC**.
+   Voltage and temperature sensors are a bonus.
+4. Optional but helpful: add grid, solar and battery to **Settings → Dashboards → Energy**. The
+   setup assistant uses that page to pick the right sensors for you.
+
+## 2. Tesla Fleet (car data and commands)
+
+This integration talks to the car through Home Assistant's built-in
+[Tesla Fleet](https://www.home-assistant.io/integrations/tesla_fleet/) integration. Its own page
+is the authority; this is the short version.
+
+### 2a. Host a public key on your domain
+
+Tesla checks that the app belongs to a domain you control by downloading a public key from:
+
+```
+https://YOUR_DOMAIN/.well-known/appspecific/com.tesla.3p.public-key.pem
+```
+
+Home Assistant creates the key pair for you during step 2c (private key in
+`config/tesla_fleet.key`) and shows the public key. You only need a place to serve it:
+
+- **NGINX Home Assistant SSL proxy add-on** (the HA docs' recommended way):
+  ```sh
+  echo 'location /.well-known/appspecific/com.tesla.3p.public-key.pem {
+    root /share/tesla;
+  }' > /share/nginx_proxy_default_tesla.conf
+  ```
+  Put the public key file in `/share/tesla/.well-known/appspecific/`, set
+  `customize.active: true` in the add-on's configuration, and restart it.
+- Any other web server or reverse proxy you already run (Nginx Proxy Manager, Caddy, ...).
+- A hosted service such as FleetKey.net if you have no domain.
+
+Open the URL in a browser: it must show the key, over HTTPS, with a valid certificate.
+Domains ending in `ddns.net` are known to be rejected by Tesla.
+
+### 2b. Create a Tesla developer app
+
+At [developer.tesla.com/request](https://developer.tesla.com/request):
+
+- **OAuth grant type**: Authorization Code and Machine-to-Machine.
+- **Allowed origin**: `https://YOUR_DOMAIN/`
+- **Allowed redirect URI**: `https://my.home-assistant.io/redirect/oauth`
+  (or `<your HA URL>/auth/external/callback` if you don't use My Home Assistant).
+- **Scopes**: Vehicle Information, **Vehicle Location**, **Vehicle Commands**, and Energy
+  Product Information if you have a Wall Connector or Powerwall on the account.
+  Location is needed to know the car is at home; Commands to start, stop and set the current.
+- Billing: Tesla gives personal accounts a monthly credit (USD 10 at the time of writing).
+  This integration only sends a command when something changes: at most one current change
+  every 30 seconds, and start/stop at most once a minute. Check your usage in the
+  [developer dashboard](https://developer.tesla.com/en_US/dashboard) after the first sunny week.
+
+Copy the **Client ID** and **Client Secret**.
+
+### 2c. Add Tesla Fleet to Home Assistant
+
+**Settings → Devices & services → Add integration → Tesla Fleet**. Enter the client ID and
+secret, log in to Tesla and allow everything, enter your domain, and host the public key it
+shows (2a) if you haven't yet.
+
+### 2d. Add the virtual key to the car
+
+Cars from late 2023 on (and all Model 3 / Y) only accept signed commands. Open
+`https://tesla.com/_ak/YOUR_DOMAIN` on the phone that has the Tesla app (Safari on iPhone),
+approve it, and confirm in the car with your key card. Repeat for each car.
+
+Check: in HA, open the car device and toggle **Charge** while it's plugged in. If that works,
+this integration can control the car too.
+
+## 3. Tesla Wall Connector (recommended)
+
+If you have a Gen 3 Wall Connector on Wi-Fi, add
+[Tesla Wall Connector](https://www.home-assistant.io/integrations/tesla_wall_connector/)
+(usually auto-discovered; otherwise enter its IP address). Turn on *single-phase* in its options
+if your supply is single-phase.
+
+It gives this integration the real charging power every few seconds. Tesla's own car data can
+be minutes old, especially while the car sleeps.
+
+If the Wall Connector is also on your Tesla account, Tesla Fleet adds a **Vehicle** sensor
+that shows the VIN of the car on the charger. Use it in step 5: it tells which car is plugged
+in, even while that car sleeps and reports "unknown".
+
+## 4. Install Tesla Solar Charger
+
+**HACS** (in newer Home Assistant versions it may be built in as *Marketplace*):
+
+1. ⋮ → **Custom repositories** → add `https://github.com/razvanmargineanu/tesla-solar-charger`,
+   type **Integration**.
+2. Search for **Tesla Solar Charger**, download it, and restart Home Assistant.
+
+**Manually**: copy `custom_components/tesla_solar_charger` into your HA
+`config/custom_components/` folder and restart.
+
+## 5. Run the setup assistant
+
+**Settings → Devices & services → Add integration → Tesla Solar Charger.** Each step shows the
+live value of what you pick, so you can check it against your inverter's app.
+
+1. **Grid and solar**
+   - *Grid power sensor*: the meter from step 1.
+   - *Grid power is positive when exporting*: tick it if export is positive. Most meters show
+     import as positive (leave it unticked). Check the live value: while you export it should
+     match the sign you chose.
+   - *Solar power sensor*: optional, total PV production.
+2. **Home battery** (leave empty if you have none)
+   - *Battery power sensor* and *Battery power is positive while charging*.
+   - *State of charge*, *usable capacity* (enter the real figure if the inverter reports a wrong
+     one).
+   - *Voltage* and *temperature*: optional. At 0 V the battery is treated as offline.
+3. **Charger**
+   - *Charger power sensor*: the Wall Connector's **Total power**.
+   - *Plugged-in car VIN sensor*: Tesla Fleet's Wall Connector **Vehicle** sensor.
+
+Everything can be changed later with **Configure** on the integration.
+
+## 6. Add your car
+
+On the integration's page press **Add car** and pick the car from Tesla Fleet. Its entities
+are found automatically; it needs *Charge cable*, *Battery level*, *Charging*, the *Charge*
+switch and the *Charge current* number to be enabled.
+
+Then check the limits:
+
+| Field | What to enter |
+|---|---|
+| Minimum current | 6 A for Teslas. Lower is not accepted by the car. |
+| Maximum current | The lowest of: your Wall Connector's setting, the circuit breaker, the car. 16 A for 11 kW three-phase. |
+| Phases | 3 for a three-phase supply, 1 for single-phase. |
+| Priority | Only matters with several cars: 1 is served first. |
+
+Note the minimum: at 6 A on three phases the car needs about **4.1 kW** of spare power to start
+(about 1.4 kW on single phase). Below that it waits.
+
+## 7. Try it in dry run, then switch it on
+
+Control starts **off**: the integration says what it would do but sends nothing.
+
+1. On the car's *Solar Charging* device set **Charge mode** to **Auto (solar)**.
+2. Watch **Reason** for a sunny hour. It explains every decision with numbers, for example
+   *Not enough solar: surplus 3.8 kW, needs 4.1 kW to start at 6 A.*
+3. Check **Power available for cars**: its attributes show how the number adds up (grid export,
+   battery, reserve, buffer). If it is far off, a sign is probably the wrong way round (step 5).
+4. When it looks right, turn on **Control cars** on the *Solar Charger* device.
+
+The **Charge now** and **Stop charging** buttons work even in dry run.
+
+## 8. Dashboard
+
+[docs/dashboard.yaml](dashboard.yaml) is a ready-made dashboard with four tabs: Car (controls,
+live power flow, today's energy, temperatures), Graphs, Settings (with explanations) and How it
+works.
+
+1. Install **power-flow-card-plus** from HACS (type *Dashboard*) for the live power animation.
+2. **Settings → Dashboards → Add dashboard → New dashboard from scratch**, open it, then
+   ✏️ → ⋮ → **Raw configuration editor**, and paste the file.
+3. Replace the example entity ids (`my_car`, `sensor.inverter_*`) with yours. The comment at
+   the top of the file lists them.
+
+## Settings explained
+
+On the *Solar Charger* device:
+
+| Setting | Default | What it does |
+|---|---|---|
+| Control cars | Off | The master switch. Off = dry run. |
+| Power buffer | 0 W | Spare power left alone so a kettle doesn't immediately pull from the grid. Larger = less import, slightly slower charging. |
+| Start delay | 5 min | How long there must be enough sun before charging starts. |
+| Stop delay | 5 min | How long there may be too little sun before charging stops. The car holds its minimum current meanwhile, importing the difference. |
+| Home battery minimum SoC | 20 % | Below this the home battery gets power first. |
+| Home battery charging reserve | 0 W | Below the minimum SoC, up to this much of what the battery is actually taking stays with it. |
+| Use home battery for cars during the day | Off | Lets the battery add power to the car on almost-sunny-enough days. Starts 10 % above the minimum, stops at it, never at night. |
+| Home battery max discharge to cars | 0 W | How much the battery may add when the above is on. |
+
+On each car's *Solar Charging* device:
+
+| Setting | What it does |
+|---|---|
+| Charge mode | **Off**: never charges. **Manual**: hands off. **Auto**: spare sun only, but full speed from anything below Minimum SoC. **Max**: full speed now, up to the car's limit. |
+| Minimum SoC | Auto mode: below this, charge at full speed from anything. |
+| Maximum SoC | Auto mode: solar charging stops here. The car's own charge limit still applies. |
+
+## Troubleshooting
+
+**Reason says "Not enough solar" although I export power.** Compare the surplus with what it
+needs: three-phase charging can't go below about 4.1 kW. The attributes of *Power available
+for cars* show what is subtracted (buffer, home battery reserve).
+
+**"Not plugged in" or "Not at home" while the car is on the charger.** A sleeping car reports
+"unknown" to Tesla Fleet. Set the *Plugged-in car VIN sensor* (step 5): the Wall Connector knows
+which car is connected even then. Also check that the Fleet app has the **Vehicle Location**
+scope.
+
+**Commands fail.** Add the virtual key to the car (step 2d) and check that toggling *Charge* in
+the Tesla Fleet device works. *Last command failed: ...* in Reason shows Tesla's answer.
+
+**It charges from the grid at the minimum current.** That is the stop delay riding out a cloud.
+Shorten the stop delay or raise the power buffer if you'd rather it stopped sooner.
+
+**The home battery doesn't charge and power is held back for it.** Set the battery voltage
+sensor (Configure). The *Home battery explanation* sensor says whether it is offline, too cold or
+simply full-current limited; power is only held back for what the battery really takes.
+
+**Status reacts slowly.** Settings and car changes are applied within about a second; grid
+changes on the next 30-second cycle. Tesla's car data itself can lag by minutes; the Wall
+Connector does not.
+
+Still stuck? Download the diagnostics (integration ⋮ → Download diagnostics) and open an issue.
+Diagnostics hide VINs but contain your car's name and entity ids, so read the file before you
+post it.

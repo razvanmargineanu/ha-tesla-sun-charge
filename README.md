@@ -10,7 +10,7 @@ charging current through the Tesla Fleet integration. Everything runs locally in
 Assistant. No cloud service, account or subscription is involved beyond what your existing
 integrations already use.
 
-> **Status: early (v0.1).** Core solar charging works and is covered by tests. Scheduling,
+> **Status: early (v0.4).** Core solar charging works and is covered by tests. Scheduling,
 > forecasts and home battery control are on the [roadmap](docs/PLAN.md). Use at your own risk.
 
 ## Features
@@ -36,13 +36,19 @@ integrations already use.
 
 ## Requirements
 
-- Home Assistant 2025.8 or newer (developed on 2026.7).
-- A grid power sensor (your meter or inverter).
-- The [Tesla Fleet](https://www.home-assistant.io/integrations/tesla_fleet/) integration with
-  your car, and its virtual key added to the car so commands work.
-- Optional: solar power, home battery power and SoC, and the
-  [Tesla Wall Connector](https://www.home-assistant.io/integrations/tesla_wall_connector/)
-  integration.
+**New here? Follow the step-by-step [setup guide](docs/SETUP.md).** It covers the Tesla
+developer app, the public key, the virtual key and the dashboard.
+
+| | |
+|---|---|
+| **Required** | Home Assistant 2025.8 or newer (developed on 2026.12) |
+| | A grid power sensor (meter or inverter) that updates at least every 30 seconds |
+| | The [Tesla Fleet](https://www.home-assistant.io/integrations/tesla_fleet/) integration with your car, the *Vehicle Location* and *Vehicle Commands* scopes, and the virtual key added to the car |
+| | A domain with HTTPS to host Tesla's public key (a Tesla Fleet requirement) |
+| **Recommended** | [Tesla Wall Connector](https://www.home-assistant.io/integrations/tesla_wall_connector/) Gen 3 on Wi-Fi: live charging power and which car is plugged in |
+| | [HACS](https://hacs.xyz) to install and update |
+| **Optional** | Solar power; home battery power, SoC, voltage and temperature |
+| | [power-flow-card-plus](https://github.com/flixlix/power-flow-card-plus) for the example dashboard |
 
 ## Installation
 
@@ -58,6 +64,8 @@ restart Home Assistant.
 
 ## Setup
 
+The short version; the [setup guide](docs/SETUP.md) has every step in detail.
+
 1. **Settings → Devices & services → Add integration → Tesla Solar Charger.**
 2. Confirm the detected **grid and solar** sensors. Tick *Grid power is positive when exporting*
    if your meter shows export as positive. The dialog shows the current readings to help.
@@ -72,6 +80,12 @@ Then on the car's *Solar Charging* device:
 2. Watch **Status** and **Target current** for a while. They show what the integration would do
    and why.
 3. When it looks right, turn on **Control cars** on the *Solar Charger* device.
+
+### Dashboard
+
+[docs/dashboard.yaml](docs/dashboard.yaml) is a ready-made dashboard (car controls, live power
+flow, temperatures, graphs, settings with explanations). Paste it into a new dashboard's raw
+configuration editor and replace the example entity ids.
 
 ## Entities
 

@@ -1,0 +1,501 @@
+# Example dashboard for Tesla Solar Charger.
+#
+# Settings -> Dashboards -> Add dashboard -> "New dashboard from scratch",
+# open it, then pencil -> three dots -> "Raw configuration editor" and paste this.
+#
+# Replace the example entity ids with yours:
+#   my_car                 -> your car's name as the Tesla Fleet integration created it
+#   sensor.inverter_*      -> your inverter's sensors (grid, solar, battery power/SoC/temperature)
+#   sensor.tesla_wall_connector_* -> already right if you use the Tesla Wall Connector integration
+#   sensor.solar_charger_*  -> created by this integration, usually right as is
+#
+# The "Live power" card needs power-flow-card-plus (install it from HACS, category Dashboard).
+title: Solar Charger
+views:
+- title: Car
+  path: car
+  icon: mdi:car-electric
+  type: sections
+  max_columns: 3
+  sections:
+  - type: grid
+    cards:
+    - type: heading
+      heading: My car
+      icon: mdi:car-electric
+    - type: button
+      entity: button.my_car_solar_charging_charge_now
+      name: Charge now
+      icon: mdi:ev-plug-type2
+      show_state: false
+      icon_height: 40px
+      tap_action:
+        action: perform-action
+        perform_action: button.press
+        target:
+          entity_id: button.my_car_solar_charging_charge_now
+        confirmation:
+          text: Start charging My car at full current now? It switches to Max mode and charges to the car's charge limit.
+      grid_options:
+        columns: 6
+        rows: 2
+    - type: button
+      entity: button.my_car_solar_charging_stop_charging
+      name: Stop charging
+      icon: mdi:stop-circle-outline
+      show_state: false
+      icon_height: 40px
+      tap_action:
+        action: perform-action
+        perform_action: button.press
+        target:
+          entity_id: button.my_car_solar_charging_stop_charging
+        confirmation:
+          text: Stop charging now? The car switches to Manual mode.
+      grid_options:
+        columns: 6
+        rows: 2
+    - type: tile
+      entity: select.my_car_solar_charging_charge_mode
+      name: Charge mode
+      features:
+      - type: select-options
+      grid_options:
+        columns: 12
+    - type: markdown
+      text_only: true
+      grid_options:
+        columns: 12
+      content: '<details><summary><ha-icon icon="mdi:information-outline"></ha-icon> What do the modes do?</summary><ul><li><b>Off</b>: never charges.</li><li><b>Manual</b>: hands off, you do it in the
+        Tesla app.</li><li><b>Auto</b>: charges on free sun, full speed if the car is below Min SoC.</li><li><b>Max</b>: full speed now, until the car''s limit.</li></ul></details>'
+    - type: markdown
+      grid_options:
+        columns: 12
+      content: '**Why:** {{ states(''sensor.my_car_solar_charging_reason'') }}'
+    - type: tile
+      entity: sensor.my_car_battery_level
+      name: Car battery
+      grid_options:
+        columns: 6
+    - type: tile
+      entity: number.my_car_charge_limit
+      name: Car charge limit
+      features:
+      - type: numeric-input
+        style: slider
+      grid_options:
+        columns: 6
+    - type: tile
+      entity: sensor.my_car_solar_charging_target_current
+      name: Target current
+      grid_options:
+        columns: 6
+    - type: tile
+      entity: sensor.tesla_wall_connector_phase_a_current
+      name: Actual current (Wall Connector)
+      grid_options:
+        columns: 6
+    - type: tile
+      entity: binary_sensor.tesla_wall_connector_vehicle_connected
+      name: Plugged in
+      grid_options:
+        columns: 6
+    - type: tile
+      entity: switch.solar_charger_control_cars
+      name: Control cars (off = dry run)
+      color: red
+      features:
+      - type: toggle
+      grid_options:
+        columns: 6
+  - type: grid
+    cards:
+    - type: heading
+      heading: Now
+      icon: mdi:flash
+    - type: markdown
+      grid_options:
+        columns: 12
+      content: |-
+        {% macro kw(w) %}{{ '%.1f' % (w / 1000) }} kW{% endmacro %}{% set pv = states('sensor.inverter_pv_power_total') | float(0) %}{% set grid = states('sensor.inverter_meter_active_power') | float(0) %}{% set house = states('sensor.solar_charger_house_consumption_without_cars') | float(0) %}{% set car = states('sensor.solar_charger_car_charging_power') | float(0) %}**What's happening:** the sun makes {{ kw(pv) }} and the house uses {{ kw(house) }}{% if car > 50 %}, the car {{ kw(car) }}{% endif %}. {% if grid > 50 %}{{ kw(grid) }} goes to the grid.{% elif grid < -50 %}{{ kw(-grid) }} comes from the grid.{% else %}Nothing goes to or from the grid.{% endif %}
+
+        **Home battery:** {{ states('sensor.solar_charger_home_battery_explanation') }}
+    - type: custom:power-flow-card-plus
+      title: Live power
+      watt_threshold: 1000
+      kw_decimals: 2
+      w_decimals: 0
+      min_flow_rate: 0.9
+      max_flow_rate: 6
+      clickable_entities: true
+      grid_options:
+        columns: 12
+      entities:
+        grid:
+          entity: sensor.inverter_meter_active_power
+          invert_state: true
+          name: Grid
+        solar:
+          entity: sensor.inverter_pv_power_total
+          name: Solar
+          display_zero_state: true
+        battery:
+          entity: sensor.inverter_battery_power
+          state_of_charge: sensor.inverter_battery_soc
+          name: Battery
+        home:
+          name: Home
+        individual:
+        - entity: sensor.solar_charger_car_charging_power
+          name: Car
+          icon: mdi:car-electric
+          color: '#e53935'
+          display_zero: true
+    - type: tile
+      entity: sensor.solar_charger_power_available_for_cars
+      name: Available for car
+      grid_options:
+        columns: 6
+    - type: tile
+      entity: sensor.solar_charger_home_battery_status
+      name: Home battery
+      grid_options:
+        columns: 6
+    - type: markdown
+      grid_options:
+        columns: 12
+      content: |-
+        <details><summary><ha-icon icon="mdi:calculator-variant-outline"></ha-icon> How is "available for car" worked out?</summary>
+
+        {% set a = 'sensor.solar_charger_power_available_for_cars' %}{% set n = {'grid_export':'Grid export (− = import)','solar_cars_charging':'Solar-charging cars already use','battery_charging':'Home battery charging (− = discharging)','battery_reserve':'Kept for home battery (below its min SoC)','battery_discharge_to_cars':'Home battery allowed to cars','buffer':'Buffer'} %}**Available for car = {{ states(a) | int }} W**
+        {% for k, label in n.items() if state_attr(a, k) is not none %}
+        - {{ label }}: {{ state_attr(a, k) }} W{% endfor %}
+
+        </details>
+      text_only: true
+  - type: grid
+    cards:
+    - type: heading
+      heading: Today
+      icon: mdi:calendar-today
+    - type: energy-distribution
+      link_dashboard: true
+      grid_options:
+        columns: 12
+      title: Today since midnight (kWh)
+    - type: heading
+      heading: Temperatures
+      icon: mdi:thermometer
+    - type: tile
+      entity: weather.forecast_home
+      name: Outside
+      state_content: temperature
+      grid_options:
+        columns: 6
+    - type: tile
+      entity: sensor.inverter_battery_temperature
+      name: Home battery
+      icon: mdi:home-battery
+      grid_options:
+        columns: 6
+    - type: tile
+      entity: sensor.inverter_inv_temperature_radiator
+      name: Inverter
+      icon: mdi:solar-power
+      grid_options:
+        columns: 6
+    - type: tile
+      entity: sensor.tesla_wall_connector_handle_temperature
+      name: Charger handle
+      icon: mdi:ev-plug-type2
+      grid_options:
+        columns: 6
+    - type: tile
+      entity: sensor.my_car_outside_temperature
+      name: Car outside
+      icon: mdi:car
+      grid_options:
+        columns: 6
+    - type: tile
+      entity: sensor.my_car_inside_temperature
+      name: Car cabin
+      icon: mdi:car-seat
+      grid_options:
+        columns: 6
+    - type: markdown
+      text_only: true
+      grid_options:
+        columns: 12
+      content: '<details><summary><ha-icon icon="mdi:information-outline"></ha-icon> What do the temperatures mean?</summary><ul><li><b>Home battery</b>: under about 5 °C lithium batteries charge slowly;
+        near 0 °C most refuse to charge or switch off to protect the cells. Solar then goes to the car, house and grid instead.</li><li><b>Inverter</b>: it slows down when it gets hot (usually above 60
+        °C). Normal is 20 to 45 °C.</li><li><b>Charger handle</b>: the Wall Connector lowers the current if the plug gets hot. Cold is fine.</li><li><b>Car outside / cabin</b>: a cold car battery charges
+        slower at first while it warms up. These only update while the car is awake.</li></ul></details>'
+- title: Graphs
+  path: graphs
+  icon: mdi:chart-areaspline
+  type: panel
+  cards:
+  - type: vertical-stack
+    cards:
+    - type: heading
+      heading: Today
+      icon: mdi:chart-areaspline
+    - type: history-graph
+      title: Power (W)
+      hours_to_show: 24
+      entities:
+      - entity: sensor.inverter_pv_power_total
+        name: Solar
+      - entity: sensor.inverter_meter_active_power
+        name: Grid (+export / −import)
+      - entity: sensor.inverter_battery_power
+        name: Battery (+discharge / −charge)
+      - entity: sensor.solar_charger_house_consumption_without_cars
+        name: House
+      - entity: sensor.solar_charger_car_charging_power
+        name: Car
+    - type: history-graph
+      title: Car charging by source (W)
+      hours_to_show: 24
+      entities:
+      - entity: sensor.solar_charger_car_charging_from_solar
+        name: From solar
+      - entity: sensor.solar_charger_car_charging_from_home_battery
+        name: From home battery
+      - entity: sensor.solar_charger_car_charging_from_grid
+        name: From grid
+    - type: history-graph
+      title: Battery levels (%)
+      hours_to_show: 24
+      entities:
+      - entity: sensor.inverter_battery_soc
+        name: Home battery
+      - entity: sensor.my_car_battery_level
+        name: Car
+    - type: heading
+      heading: Energy
+      icon: mdi:lightning-bolt
+    - type: statistics-graph
+      title: Energy per hour today (kWh)
+      chart_type: bar
+      period: hour
+      days_to_show: 1
+      stat_types:
+      - change
+      entities:
+      - entity: sensor.inverter_energy_generation_total
+        name: Solar
+      - entity: sensor.inverter_grid_import_total
+        name: Grid import
+      - entity: sensor.inverter_grid_export_total
+        name: Grid export
+      - entity: sensor.inverter_battery_charge_total
+        name: Battery charged
+      - entity: sensor.inverter_battery_discharge_total
+        name: Battery discharged
+      - entity: sensor.tesla_wall_connector_energy
+        name: Car (Wall Connector)
+    - type: statistics-graph
+      title: Car energy by source, last 14 days (kWh)
+      chart_type: bar
+      period: day
+      days_to_show: 14
+      stat_types:
+      - change
+      entities:
+      - entity: sensor.solar_charger_car_energy_from_solar
+        name: Solar
+      - entity: sensor.solar_charger_car_energy_from_home_battery
+        name: Home battery
+      - entity: sensor.solar_charger_car_energy_from_grid
+        name: Grid
+- title: Settings
+  path: settings
+  icon: mdi:tune
+  type: sections
+  max_columns: 2
+  sections:
+  - type: grid
+    cards:
+    - type: heading
+      heading: Control & settings
+      icon: mdi:tune
+    - type: tile
+      entity: switch.solar_charger_control_cars
+      name: Control cars (off = dry run)
+      color: red
+      features:
+      - type: toggle
+      grid_options:
+        columns: 12
+    - type: tile
+      entity: number.solar_charger_power_buffer
+      name: Power buffer
+      features:
+      - type: numeric-input
+        style: buttons
+      grid_options:
+        columns: 6
+    - type: tile
+      entity: number.solar_charger_home_battery_minimum_soc
+      name: Battery min SoC
+      features:
+      - type: numeric-input
+        style: slider
+      grid_options:
+        columns: 6
+    - type: tile
+      entity: number.solar_charger_home_battery_charging_reserve
+      name: Battery charging reserve
+      features:
+      - type: numeric-input
+        style: buttons
+      grid_options:
+        columns: 6
+    - type: tile
+      entity: number.solar_charger_home_battery_max_discharge_to_cars
+      name: Battery max to car
+      features:
+      - type: numeric-input
+        style: buttons
+      grid_options:
+        columns: 6
+    - type: tile
+      entity: switch.solar_charger_use_home_battery_for_cars_during_the_day
+      name: Battery → car during day
+      features:
+      - type: toggle
+      grid_options:
+        columns: 12
+    - type: tile
+      entity: number.solar_charger_start_delay
+      name: Start delay
+      features:
+      - type: numeric-input
+        style: buttons
+      grid_options:
+        columns: 6
+    - type: tile
+      entity: number.solar_charger_stop_delay
+      name: Stop delay
+      features:
+      - type: numeric-input
+        style: buttons
+      grid_options:
+        columns: 6
+    - type: markdown
+      text_only: true
+      grid_options:
+        columns: 12
+      content: |-
+        <details><summary><ha-icon icon="mdi:information-outline"></ha-icon> What do these do?</summary><ul><li><b>Control cars (off = dry run)</b>: The big on/off. <b>Off</b> = it only <i>says</i> what it would do (look at Why), it doesn't touch the car. <b>On</b> = it actually drives the car. The Charge now / Stop buttons work either way.</li>
+        <li><b>Power buffer</b>: A bit of solar it leaves alone on purpose, so when the kettle or oven kicks in you don't instantly pull from the grid. Bigger = safer, but the car charges a little slower.</li>
+        <li><b>Battery min SoC</b>: The home battery's "don't go below" line. Under it, the house battery gets fed first and the car waits its turn.</li>
+        <li><b>Battery charging reserve</b>: When the home battery is under its line, this much sun goes to the home battery, not the car. E.g. 1,000 W = the battery gets up to 1 kW first, but only what it actually takes: a cold or offline battery that charges at 0 W gets nothing held back.</li>
+        <li><b>Battery max to car</b>: How hard the home battery may push into the car during the day (only if <i>Battery → car</i> is on). 1,500 W = the battery adds up to 1.5 kW on top of the sun.</li>
+        <li><b>Battery → car during day</b>: Lets the home battery help charge the car when it's sunny but not quite sunny enough. Kicks in when the battery is 10 % above its line, stops at the line, and never at night.</li>
+        <li><b>Start delay</b>: How long the sun has to be strong enough before charging starts. Stops one sunny minute between clouds from starting the car.</li>
+        <li><b>Stop delay</b>: How long the sun can be too weak before charging stops. During that time the car keeps going at the slowest speed, hoping the cloud passes.</li></ul></details>
+  - type: grid
+    cards:
+    - type: heading
+      heading: 'My car: Auto mode'
+      icon: mdi:car-cog
+    - type: tile
+      entity: number.my_car_solar_charging_minimum_soc
+      name: Min SoC (full speed below)
+      features:
+      - type: numeric-input
+        style: slider
+      grid_options:
+        columns: 6
+    - type: tile
+      entity: number.my_car_solar_charging_maximum_soc
+      name: Max SoC (solar)
+      features:
+      - type: numeric-input
+        style: slider
+      grid_options:
+        columns: 6
+    - type: markdown
+      text_only: true
+      grid_options:
+        columns: 12
+      content: |-
+        <details><summary><ha-icon icon="mdi:information-outline"></ha-icon> What do these do?</summary><ul><li><b>Min SoC (full speed below)</b>: <b>Auto mode:</b> the "I need at least this much" level. Below it the car charges at full speed using anything, grid too.</li>
+        <li><b>Max SoC (solar)</b>: <b>Auto mode:</b> the "free sun is enough" level. Solar charging stops here. The car's own charge limit still wins if it's lower.</li></ul></details>
+- title: How it works
+  path: help
+  icon: mdi:help-circle-outline
+  type: sections
+  max_columns: 2
+  sections:
+  - type: grid
+    cards:
+    - type: heading
+      heading: The idea
+      icon: mdi:lightbulb-on-outline
+    - type: markdown
+      content: |-
+        Every 30 seconds it looks at your grid meter, solar, home battery and Wall Connector, then decides how fast the car should charge.
+
+        **Spare power = what you'd otherwise send to the grid**, plus what the home battery is soaking up (the car can have that instead), minus a few safety margins (buffer, battery reserve).
+
+        It then sets the car's current to match: 6 A ≈ 4 kW up to 16 A ≈ 11 kW on your 3-phase charger. Clouds come, it slows down. Sun comes back, it speeds up.
+
+        The **Why** line on the Car tab always tells you what it's thinking, with the numbers.
+    - type: heading
+      heading: Charge modes
+      icon: mdi:ev-station
+    - type: markdown
+      content: |-
+        - **Off**: never charges. Stops the car if it's charging.
+        - **Manual**: hands off. Do whatever you want in the Tesla app.
+        - **Auto**: charges on spare sun only. If the car is below **Min SoC**, it charges at full speed from anything (grid too) until it gets there. Stops at **Max SoC**.
+        - **Max**: full speed now, from anything, until the car's own charge limit.
+
+        **Charge now** = switch to Max and start. **Stop charging** = stop and switch to Manual.
+    - type: heading
+      heading: Before a trip
+      icon: mdi:road-variant
+    - type: markdown
+      content: |-
+        1. Raise the **car charge limit** (Car tab) to 90–100 %.
+        2. Press **Charge now**.
+        3. Next day, set the mode back to **Auto**.
+  - type: grid
+    cards:
+    - type: heading
+      heading: Settings, in plain words
+      icon: mdi:tune
+    - type: markdown
+      content: |-
+        **Control cars**: the big on/off. Off = it only *says* what it would do, it doesn't touch the car. The buttons work either way.
+
+        **Power buffer**: a bit of sun it leaves alone, so the kettle or oven doesn't instantly pull from the grid. Bigger = safer, car charges a bit slower.
+
+        **Battery min SoC**: the home battery's "don't go below" line. Under it, the home battery gets fed first.
+
+        **Battery charging reserve**: when the home battery is under that line, this much sun goes to it, not the car. 1,000 W = battery gets up to 1 kW first, but only what it actually takes. A cold or offline battery (0 W) gets nothing held back.
+
+        **Battery → car during day**: lets the home battery help on almost-sunny-enough days. Starts 10 % above the line, stops at the line, never at night.
+
+        **Battery max to car**: how hard the home battery may push into the car when the above is on. 1,500 W = up to 1.5 kW on top of the sun.
+
+        **Start delay**: how long the sun must be strong enough before charging starts, so one sunny minute doesn't start the car.
+
+        **Stop delay**: how long the sun can be too weak before charging stops. Meanwhile the car crawls at the slowest speed, hoping the cloud passes.
+
+        **Min SoC** (car, Auto mode): "I need at least this much". Below it, full speed from anything.
+
+        **Max SoC** (car, Auto mode): "free sun is enough". Solar charging stops here.
+    - type: heading
+      heading: Good to know
+      icon: mdi:alert-circle-outline
+    - type: markdown
+      content: |-
+        - The **car's own charge limit always wins**. If it's at 60 %, nothing charges past 60 %.
+        - It won't start a charge when the car is within 3 % of its limit. Not worth waking the car for.
+        - Your inverter (Self-consumption) can still empty the home battery into the car at night. This app doesn't control the inverter yet.
+        - Tesla's own data can lag minutes behind, so it trusts the Wall Connector for "is it charging, how much".
+        - Commands to the car are limited to about one a minute, to be kind to the car and your Tesla API credit.

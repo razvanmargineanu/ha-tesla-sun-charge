@@ -177,7 +177,10 @@ def power_breakdown(
         # coming out of it must not be counted for the car.
         parts["battery_charging"] = site.battery_w
         if site.battery_soc is not None and site.battery_soc < settings.battery_min_soc:
-            parts["battery_reserve"] = -settings.battery_reserve_w
+            # Keep the reserve only for what the battery is really taking. A
+            # cold, full-current-limited or offline battery takes nothing, and
+            # holding power back for it would just export it.
+            parts["battery_reserve"] = -min(settings.battery_reserve_w, max(site.battery_w, 0.0)) or 0.0
         if battery_discharge_active:
             parts["battery_discharge_to_cars"] = settings.battery_max_discharge_w
     parts["buffer"] = -settings.buffer_w

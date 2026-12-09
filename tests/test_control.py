@@ -75,6 +75,20 @@ def one(ctl: Controller, now, site, c, s=SETTINGS):
             Settings(battery_min_soc=20, battery_reserve_w=1500),
             1000,
         ),
+        # Below min SoC but the battery takes less than the reserve: keep only that.
+        (
+            SiteState(grid_w=-3000, battery_w=300, battery_soc=10),
+            [],
+            Settings(battery_min_soc=20, battery_reserve_w=1500),
+            3000,
+        ),
+        # Below min SoC but the battery takes nothing (cold, offline): no reserve.
+        (
+            SiteState(grid_w=-3000, battery_w=0, battery_soc=10),
+            [],
+            Settings(battery_min_soc=20, battery_reserve_w=1500),
+            3000,
+        ),
         # SoC unknown: no reserve.
         (
             SiteState(grid_w=-500, battery_w=2000),
@@ -344,13 +358,13 @@ def test_power_breakdown_adds_up() -> None:
         start_delay=timedelta(minutes=5),
         stop_delay=timedelta(minutes=5),
     )
-    site = SiteState(grid_w=1012, battery_w=0, battery_soc=19)
+    site = SiteState(grid_w=1012, battery_w=2000, battery_soc=19)
     parts = power_breakdown(site, [], s)
     assert parts == {
         "grid_export": -1012,
         "solar_cars_charging": 0,
-        "battery_charging": 0,
+        "battery_charging": 2000,
         "battery_reserve": -1000,
         "buffer": -300,
     }
-    assert sum(parts.values()) == -2312
+    assert sum(parts.values()) == -312

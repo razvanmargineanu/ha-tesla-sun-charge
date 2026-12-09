@@ -90,7 +90,8 @@ Then on the car's *Solar Charging* device:
 Every 30 seconds:
 
 1. Available power = grid export + what solar-controlled cars already draw + home battery
-   charging power − the battery's reserve (below its minimum SoC) − the power buffer.
+   charging power − the battery's reserve (below its minimum SoC, and never more than the
+   battery is actually taking) − the power buffer.
 2. Cars are served by priority. Current = available power ÷ (voltage × phases), between the
    car's minimum and maximum.
 3. A car starts once enough surplus has lasted the start delay, and stops once too little has

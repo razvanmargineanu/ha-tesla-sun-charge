@@ -10,6 +10,11 @@ charging current through the Tesla Fleet integration. Everything runs locally in
 Assistant. No cloud service, account or subscription is involved beyond what your existing
 integrations already use.
 
+![The dashboard's car tab](docs/images/dashboard-car.png)
+
+More [screenshots with explanations](docs/SCREENSHOTS.md): the dashboard tabs, the device pages
+and every step of the setup wizard.
+
 > **Status: early (v0.9).** Core solar charging works and is covered by tests. Scheduling,
 > forecasts and home battery control are on the [roadmap](docs/PLAN.md). Use at your own risk.
 
@@ -75,7 +80,8 @@ restart Home Assistant.
 
 ## Setup
 
-The short version; the [setup guide](docs/SETUP.md) has every step in detail.
+The short version; the [setup guide](docs/SETUP.md) has every step in detail, and
+[the screenshots](docs/SCREENSHOTS.md#the-setup-wizard) show each wizard step.
 
 1. **Settings → Devices & services → Add integration → Tesla Sun Charge.**
 2. Confirm the detected **grid and solar** sensors. Tick *Grid power is positive when exporting*

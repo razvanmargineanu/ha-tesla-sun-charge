@@ -23,6 +23,13 @@ DAYTIME_DISCHARGE_START_MARGIN = 10  # SoC points above min SoC to start
 FUSE_MARGIN_A = 2.0  # stay this far under the main fuse
 
 
+class Sharing(StrEnum):
+    """How cars on different chargers share a surplus too small for all of them."""
+
+    PRIORITY = "priority"  # the car with the lowest priority number first
+    TURNS = "turns"  # take turns, each for the turn length
+
+
 class Mode(StrEnum):
     """Charging mode of a car."""
 
@@ -59,6 +66,7 @@ class Reason(StrEnum):
     NOT_ENOUGH_SOLAR = "not_enough_solar"
     GRID_DATA_UNAVAILABLE = "grid_data_unavailable"
     FUSE_LIMIT = "fuse_limit"
+    WAITING_FOR_TURN = "waiting_for_turn"
 
 
 @dataclass(frozen=True)
@@ -90,6 +98,8 @@ class Settings:
     # Grid power allowed to fill the gap up to a car's minimum current, so
     # surplus that is too small for the car isn't exported.
     grid_top_up_w: float = 0.0
+    sharing: Sharing = Sharing.PRIORITY
+    turn_length: timedelta = timedelta(minutes=60)
     # The grid connection: the most current per phase the house may draw.
     main_fuse_a: float | None = None
     house_phases: int = 3
@@ -152,6 +162,7 @@ class Decision:
     until: datetime | None = None  # when a pending start or stop happens
     fuse_free_a: float | None = None  # current the main fuse still allows for this car
     fuse_capped: bool = False  # amps were lowered to stay under the main fuse
+    turn_car_id: str | None = None  # whose turn it is, when cars take turns
 
 
 @dataclass
@@ -169,6 +180,20 @@ class Result:
     battery_discharge_active: bool
     breakdown: dict[str, float] | None = None
     fuse_free_a: float | None = None  # current the main fuse allows for all cars together
+
+
+def wants_solar(car: CarState) -> bool:
+    """True if the car would charge from the surplus if it got enough of it."""
+    if not (car.at_home and car.plugged_in and solar_controlled(car)):
+        return False
+    if car.soc is not None and car.soc >= car.max_soc:
+        return False
+    return not (
+        not car.charging
+        and car.soc is not None
+        and car.charge_limit is not None
+        and car.soc > car.charge_limit - CHARGE_LIMIT_HYSTERESIS
+    )
 
 
 def solar_controlled(car: CarState) -> bool:
@@ -245,6 +270,27 @@ class Controller:
     def __init__(self) -> None:
         self._timers: dict[str, _Timers] = {}
         self._battery_discharge_active = False
+        self._turn: str | None = None  # car whose turn it is
+        self._turn_since: datetime | None = None
+        self._last_turn: dict[str, datetime] = {}  # when each car's last turn ended
+
+    def _update_turn(self, now: datetime, cars: list[CarState], settings: Settings) -> str | None:
+        """Whose turn it is, or None when cars don't take turns right now."""
+        waiting = sorted(c.car_id for c in cars if wants_solar(c))
+        if settings.sharing != Sharing.TURNS or len(waiting) < 2:
+            self._turn = self._turn_since = None
+            return None
+
+        def longest_waiting(ids: list[str]) -> str:
+            return min(ids, key=lambda i: (self._last_turn.get(i, datetime.min), i))
+
+        if self._turn not in waiting or self._turn_since is None:
+            self._turn, self._turn_since = longest_waiting(waiting), now
+        elif now - self._turn_since >= settings.turn_length:
+            self._last_turn[self._turn] = now
+            self._turn = longest_waiting([i for i in waiting if i != self._turn])
+            self._turn_since = now
+        return self._turn
 
     def _update_battery_discharge(self, site: SiteState, settings: Settings) -> bool:
         """Daytime discharge: on above min+10, off at min SoC, never at night."""
@@ -273,14 +319,31 @@ class Controller:
         avail = None if breakdown is None else sum(breakdown.values())
 
         fuse = fuse_headroom(site, cars, settings)
-        order = sorted(cars, key=lambda c: (c.priority, not c.charging, c.car_id))
+        turn = self._update_turn(now, cars, settings)
+        if turn is None:
+            order = sorted(cars, key=lambda c: (c.priority, not c.charging, c.car_id))
+        else:
+            # The car whose turn it is first, then the others by how long they have waited.
+            order = sorted(
+                cars,
+                key=lambda c: (c.car_id != turn, self._last_turn.get(c.car_id, datetime.min), c.car_id),
+            )
         by_id: dict[str, Decision] = {}
         remaining = avail
         fuse_left = fuse
         for car in order:
             timers = self._timers.setdefault(car.car_id, _Timers())
             decision, used = self._decide_car(now, car, remaining, settings, timers)
-            decision = replace(decision, available_w=remaining)
+            decision = replace(decision, available_w=remaining, turn_car_id=turn)
+            if (
+                turn is not None
+                and car.car_id != turn
+                and wants_solar(car)
+                and decision.action != Action.CHARGE
+                and decision.reason == Reason.NOT_ENOUGH_SOLAR
+            ):
+                until = self._turn_since + settings.turn_length if self._turn_since else None
+                decision = replace(decision, reason=Reason.WAITING_FOR_TURN, until=until)
             if fuse_left is not None:
                 decision = _cap_to_fuse(decision, car, fuse_left)
                 if decision.action == Action.CHARGE:
@@ -294,6 +357,9 @@ class Controller:
         for car_id in list(self._timers):
             if car_id not in by_id:
                 del self._timers[car_id]
+        for car_id in list(self._last_turn):
+            if car_id not in by_id:
+                del self._last_turn[car_id]
 
         return Result(
             available_w=avail,
@@ -433,6 +499,7 @@ __all__ = [
     "Reason",
     "Result",
     "Settings",
+    "Sharing",
     "SiteState",
     "available_power",
     "fuse_headroom",

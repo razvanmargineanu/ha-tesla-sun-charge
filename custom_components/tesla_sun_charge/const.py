@@ -62,13 +62,15 @@ SET_BATTERY_MAX_DISCHARGE: Final = "battery_max_discharge_power"
 SET_START_DELAY: Final = "start_delay"
 SET_STOP_DELAY: Final = "stop_delay"
 SET_GRID_TOP_UP: Final = "grid_top_up_power"
+SET_SHARING: Final = "sharing"
+SET_TURN_LENGTH: Final = "turn_length"
 
 # Car settings (entities)
 SET_MODE: Final = "mode"
 SET_MIN_SOC: Final = "min_soc"
 SET_MAX_SOC: Final = "max_soc"
 
-SITE_DEFAULTS: Final[dict[str, float | bool]] = {
+SITE_DEFAULTS: Final[dict[str, float | bool | str]] = {
     SET_CONTROL_ENABLED: False,
     SET_BUFFER: 0.0,
     SET_BATTERY_MIN_SOC: 20.0,
@@ -78,6 +80,8 @@ SITE_DEFAULTS: Final[dict[str, float | bool]] = {
     SET_START_DELAY: 5.0,
     SET_STOP_DELAY: 5.0,
     SET_GRID_TOP_UP: 0.0,
+    SET_SHARING: "priority",
+    SET_TURN_LENGTH: 60.0,
 }
 
 CAR_DEFAULTS: Final[dict[str, float | str]] = {

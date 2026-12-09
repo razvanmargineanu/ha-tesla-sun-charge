@@ -67,8 +67,10 @@ from .const import (
     SET_MAX_SOC,
     SET_MIN_SOC,
     SET_MODE,
+    SET_SHARING,
     SET_START_DELAY,
     SET_STOP_DELAY,
+    SET_TURN_LENGTH,
     SETTLE_TIME,
     SITE_DEFAULTS,
     START_RETRY_INTERVAL,
@@ -86,6 +88,7 @@ from .control import (
     Decision,
     Mode,
     Settings,
+    Sharing,
     SiteState,
 )
 from .energy import PowerSplit, energy_kwh, split_car_power
@@ -469,6 +472,8 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
             start_delay=timedelta(minutes=float(s[SET_START_DELAY])),
             stop_delay=timedelta(minutes=float(s[SET_STOP_DELAY])),
             grid_top_up_w=float(s.get(SET_GRID_TOP_UP, 0)),
+            sharing=Sharing(s.get(SET_SHARING, Sharing.PRIORITY)),
+            turn_length=timedelta(minutes=float(s.get(SET_TURN_LENGTH, 60))),
             main_fuse_a=float(self.config.get(CONF_MAIN_FUSE) or 0) or None,
             house_phases=self.house_phases(),
             voltage=self.supply()[0],

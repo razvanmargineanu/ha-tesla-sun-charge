@@ -26,6 +26,7 @@ from .const import (
     SET_MIN_SOC,
     SET_START_DELAY,
     SET_STOP_DELAY,
+    SET_TURN_LENGTH,
     SITE_DEFAULTS,
 )
 from .coordinator import CarRuntime, SolarChargerCoordinator
@@ -68,11 +69,11 @@ def _percent(key: str, default: float, icon: str, config: bool = True) -> Settin
     )
 
 
-def _minutes(key: str) -> SettingDescription:
+def _minutes(key: str, lo: float = 1, hi: float = 60) -> SettingDescription:
     return SettingDescription(
         key=key,
-        native_min_value=1,
-        native_max_value=60,
+        native_min_value=lo,
+        native_max_value=hi,
         native_step=1,
         native_unit_of_measurement=UnitOfTime.MINUTES,
         mode=NumberMode.BOX,
@@ -90,6 +91,7 @@ SITE_NUMBERS = (
     _power(SET_BATTERY_MAX_DISCHARGE, 0, 30000, "mdi:battery-arrow-down"),
     _minutes(SET_START_DELAY),
     _minutes(SET_STOP_DELAY),
+    _minutes(SET_TURN_LENGTH, 10, 240),
 )
 
 CAR_NUMBERS = (

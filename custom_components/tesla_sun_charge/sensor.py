@@ -277,7 +277,15 @@ class CarReasonSensor(CarEntity, SensorEntity):
             return None
         control = bool(self.coordinator.site_settings.get(SET_CONTROL_ENABLED))
         fuse = self.coordinator.data.settings.main_fuse_a if self.coordinator.data.settings else None
-        text = explain(snap.decision, snap.state, dt_util.utcnow(), control_enabled=control, main_fuse_a=fuse)
+        turn = self.coordinator.cars.get(snap.decision.turn_car_id or "")
+        text = explain(
+            snap.decision,
+            snap.state,
+            dt_util.utcnow(),
+            control_enabled=control,
+            main_fuse_a=fuse,
+            turn_name=turn.title if turn else None,
+        )
         if self.car.last_error:
             text = f"Last command failed: {self.car.last_error}. {text}"
         return text[:MAX_LENGTH]

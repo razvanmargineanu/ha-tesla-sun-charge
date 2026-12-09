@@ -228,6 +228,13 @@
           "auto": "Auto (solar)",
           "max": "Max power"
         }
+      },
+      "sharing": {
+        "name": "When cars share the sun",
+        "state": {
+          "priority": "Priority (lowest number first)",
+          "turns": "Take turns"
+        }
       }
     },
     "number": {
@@ -257,6 +264,9 @@
       },
       "max_soc": {
         "name": "Maximum SoC"
+      },
+      "turn_length": {
+        "name": "Turn length"
       }
     },
     "switch": {
@@ -316,7 +326,8 @@
           "not_enough_solar": "Not enough solar",
           "grid_data_unavailable": "Grid data unavailable",
           "fuse_limit": "Paused by the main fuse limit",
-          "grid_top_up": "Charging from solar, topped up from grid"
+          "grid_top_up": "Charging from solar, topped up from grid",
+          "waiting_for_turn": "Waiting for its turn"
         }
       },
       "reason": {

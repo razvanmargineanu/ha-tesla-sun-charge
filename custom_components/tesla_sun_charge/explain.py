@@ -63,6 +63,7 @@ def explain(
     *,
     control_enabled: bool,
     main_fuse_a: float | None = None,
+    turn_name: str | None = None,
 ) -> str:
     """Why the car is (not) charging, with the numbers behind it."""
     r = decision.reason
@@ -128,6 +129,11 @@ def explain(
             text = f"Not enough solar: surplus {_surplus(avail)}, needs {needed} to start at {car.min_amps} A."
     elif r == Reason.GRID_DATA_UNAVAILABLE:
         text = "The grid power reading is missing or older than 2 minutes, so solar charging is paused."
+    elif r == Reason.WAITING_FOR_TURN:
+        text = (
+            f"Waiting for its turn: {turn_name or 'another car'} is charging on the sun "
+            f"and there isn't enough for both. Its turn comes {fmt_wait(now, decision.until)}."
+        )
     elif r == Reason.FUSE_LIMIT:
         free = max(math.floor(decision.fuse_free_a or 0), 0)
         text = (

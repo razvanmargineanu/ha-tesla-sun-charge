@@ -459,3 +459,43 @@ def test_grid_top_up_starts_and_holds_minimum() -> None:
 def test_no_top_up_by_default() -> None:
     d = Controller().decide(T0, SiteState(grid_w=-2600), [car()], Settings(start_delay=timedelta(0))).decisions[0]
     assert d.reason == Reason.NOT_ENOUGH_SOLAR
+
+
+def test_cars_take_turns() -> None:
+    from custom_components.tesla_sun_charge.control import Sharing
+
+    # 5 kW of sun: enough for one car at 6-7 A, not for two.
+    s = Settings(
+        sharing=Sharing.TURNS,
+        turn_length=timedelta(minutes=60),
+        start_delay=timedelta(0),
+        stop_delay=timedelta(0),
+    )
+    ctrl = Controller()
+    a, b = car("a"), car("b")
+    r = ctrl.decide(T0, SiteState(grid_w=-5000), [a, b], s)
+    da, db = r.decisions
+    assert da.action == Action.CHARGE and da.turn_car_id == "a"
+    assert (db.action, db.reason) == (Action.NONE, Reason.WAITING_FOR_TURN)
+    assert db.until == T0 + timedelta(minutes=60)
+
+    # 61 minutes later it's b's turn: b starts, a (charging) is stopped.
+    t = T0 + timedelta(minutes=61)
+    a_on = charging(car("a"), 7)
+    r = ctrl.decide(t, SiteState(grid_w=-5000 + a_on.power_w), [a_on, b], s)
+    da, db = r.decisions
+    assert db.action == Action.CHARGE and db.turn_car_id == "b"
+    assert da.action == Action.STOP
+
+    # Plenty of sun (b takes its 16 A = 11 kW, 9 kW left): both charge at once.
+    r = ctrl.decide(t, SiteState(grid_w=-20000), [a, b], s)
+    assert [d.action for d in r.decisions] == [Action.CHARGE, Action.CHARGE]
+
+
+def test_turns_only_between_cars_that_want_sun() -> None:
+    from custom_components.tesla_sun_charge.control import Sharing
+
+    s = Settings(sharing=Sharing.TURNS, start_delay=timedelta(0))
+    full = car("b", soc=85, max_soc=80)  # reached its solar maximum: not waiting
+    r = Controller().decide(T0, SiteState(grid_w=-5000), [car("a"), full], s)
+    assert r.decisions[0].turn_car_id is None  # only one car wants sun: no turns

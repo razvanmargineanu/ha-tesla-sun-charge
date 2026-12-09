@@ -10,7 +10,7 @@ charging current through the Tesla Fleet integration. Everything runs locally in
 Assistant. No cloud service, account or subscription is involved beyond what your existing
 integrations already use.
 
-> **Status: early (v0.8).** Core solar charging works and is covered by tests. Scheduling,
+> **Status: early (v0.9).** Core solar charging works and is covered by tests. Scheduling,
 > forecasts and home battery control are on the [roadmap](docs/PLAN.md). Use at your own risk.
 
 > **Renamed in v0.5.0** from *Tesla Solar Charger* (`tesla_solar_charger`) to avoid confusion with
@@ -36,8 +36,9 @@ integrations already use.
 - **Any supply**: single-phase, three-phase, or North American 120/240 V split-phase. The voltage
   comes from a sensor or your Home Assistant country; cars can charge on 1, 2 or 3 phases.
 - **Several cars**: on one Wall Connector its VIN sensor tells which car is plugged in, even
-  while it sleeps. Cars on another wallbox or a socket use their own data. Only when cars can
-  charge at the same time (different chargers) are you asked for a priority.
+  while it sleeps. Cars on another wallbox or a socket use their own data. When cars on
+  different chargers share too little sun, they go by priority or **take turns** for an equal
+  share of the time. The dashboard lists every car with its battery, status and current.
 - **Where the charge came from**: live power and energy counters for car charging from solar,
   home battery and grid, recorded by HA for graphs.
 - **Charge now / Stop charging** buttons for when you need the car full, e.g. before a trip.
@@ -104,6 +105,7 @@ configuration editor and replace the example entity ids.
 |---|---|---|
 | Tesla Sun Charge | Control cars (switch) | Master switch; off = dry run |
 | | Power buffer, grid top-up to reach minimum, start/stop delay (numbers) | Tuning |
+| | When cars share the sun (select), turn length | Priority or take turns, for cars on different chargers |
 | | Home battery minimum SoC, charging reserve, max discharge to cars, use home battery for cars during the day | Battery usage |
 | | Power available for cars, house consumption without cars, car charging power (+ from solar / home battery / grid) | Live power |
 | | Car energy from solar / home battery / grid | Energy counters (kWh) |
@@ -124,7 +126,8 @@ Every 30 seconds:
    battery is actually taking) − the power buffer.
 2. If the surplus is below a car's minimum but within the *grid top-up*, the car charges at its
    minimum and the grid fills the gap, instead of the sun being exported.
-3. Cars that charge at the same time (on different chargers) are served by priority.
+3. Cars that charge at the same time (on different chargers) are served by priority, or take
+   turns of the set length when there isn't enough sun for all of them.
    Current = available power ÷ (voltage × phases), between the car's minimum and maximum, and never more than the main fuse leaves free (also in Max mode).
 4. A car starts once enough surplus has lasted the start delay, and stops once too little has
    lasted the stop delay. Meanwhile it holds the minimum current.

@@ -120,6 +120,16 @@ views:
         {% macro kw(w) %}{{ '%.1f' % (w / 1000) }} kW{% endmacro %}{% set pv = states('sensor.inverter_pv_power_total') | float(0) %}{% set grid = states('sensor.inverter_meter_active_power') | float(0) %}{% set house = states('sensor.tesla_sun_charge_house_consumption_without_cars') | float(0) %}{% set car = states('sensor.tesla_sun_charge_car_charging_power') | float(0) %}**What's happening:** the sun makes {{ kw(pv) }} and the house uses {{ kw(house) }}{% if car > 50 %}, the car {{ kw(car) }}{% endif %}. {% if grid > 50 %}{{ kw(grid) }} goes to the grid.{% elif grid < -50 %}{{ kw(-grid) }} comes from the grid.{% else %}Nothing goes to or from the grid.{% endif %}
 
         **Home battery:** {{ states('sensor.tesla_sun_charge_home_battery_explanation') }}
+    - type: markdown
+      grid_options:
+        columns: 12
+      content: |-
+        {% set cars = states.sensor | selectattr('entity_id', 'search', '_sun_charge_status$') | list %}{% set avail = states('sensor.tesla_sun_charge_power_available_for_cars') | float(0) %}**Cars:** {{ cars | selectattr('attributes.plugged_in', 'eq', true) | list | count }} of {{ cars | count }} plugged in · **sun for cars:** {{ '%.1f' % (avail / 1000) }} kW
+
+        | Car | Battery | Status | Current |
+        |:--|:--|:--|--:|
+        {% for c in cars %}| {{ c.name | replace(' Sun Charge Status', '') }} | {{ c.attributes.soc if c.attributes.soc is not none else '?' }}% → {{ c.attributes.charge_limit if c.attributes.charge_limit is not none else '?' }}% | {{ state_translated(c.entity_id) }} | {{ c.attributes.target_amps }} A |
+        {% endfor %}
     - type: custom:power-flow-card-plus
       title: Live power
       watt_threshold: 1000
@@ -396,6 +406,21 @@ views:
         style: buttons
       grid_options:
         columns: 6
+    - type: tile
+      entity: select.tesla_sun_charge_when_cars_share_the_sun
+      name: When cars share the sun
+      features:
+      - type: select-options
+      grid_options:
+        columns: 6
+    - type: tile
+      entity: number.tesla_sun_charge_turn_length
+      name: Turn length
+      features:
+      - type: numeric-input
+        style: buttons
+      grid_options:
+        columns: 6
     - type: markdown
       text_only: true
       grid_options:
@@ -409,7 +434,7 @@ views:
         <li><b>Battery max to car</b>: How hard the home battery may push into the car during the day (only if <i>Battery → car</i> is on). 1,500 W = the battery adds up to 1.5 kW on top of the sun.</li>
         <li><b>Battery → car during day</b>: Lets the home battery help charge the car when it's sunny but not quite sunny enough. Kicks in when the battery is 10 % above its line, stops at the line, and never at night.</li>
         <li><b>Start delay</b>: How long the sun has to be strong enough before charging starts. Stops one sunny minute between clouds from starting the car.</li>
-        <li><b>Stop delay</b>: How long the sun can be too weak before charging stops. During that time the car keeps going at the slowest speed, hoping the cloud passes.</li></ul></details>
+        <li><b>Stop delay</b>: How long the sun can be too weak before charging stops. During that time the car keeps going at the slowest speed, hoping the cloud passes.</li><li><b>When cars share the sun</b>: Only for cars on <i>different</i> chargers (two cars can't share one Wall Connector). <b>Priority</b> = the car with priority 1 always goes first. <b>Take turns</b> = when there isn't enough sun for both, they swap every <b>Turn length</b>, so each gets an equal share of the time.</li></ul></details>
   - type: grid
     cards:
     - type: heading

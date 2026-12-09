@@ -205,3 +205,9 @@ def test_settings_issues_finds_contradictions() -> None:
 def test_settings_issues_ok() -> None:
     s = Settings(battery_min_soc=20, battery_reserve_w=500, grid_top_up_w=1500)
     assert settings_issues(s, [("Car", car(max_soc=80, charge_limit=90))], has_battery=True) == []
+
+
+def test_explain_waiting_for_turn() -> None:
+    d = Decision("b", Action.NONE, Reason.WAITING_FOR_TURN, until=NOW + timedelta(minutes=25))
+    text = explain(d, car(), NOW, control_enabled=True, turn_name="Model Y")
+    assert "Model Y is charging" in text and "in 25 min" in text

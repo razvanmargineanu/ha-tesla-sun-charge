@@ -10,7 +10,7 @@ charging current through the Tesla Fleet integration. Everything runs locally in
 Assistant. No cloud service, account or subscription is involved beyond what your existing
 integrations already use.
 
-> **Status: early (v0.4).** Core solar charging works and is covered by tests. Scheduling,
+> **Status: early (v0.6).** Core solar charging works and is covered by tests. Scheduling,
 > forecasts and home battery control are on the [roadmap](docs/PLAN.md). Use at your own risk.
 
 > **Renamed in v0.5.0** from *Tesla Solar Charger* (`tesla_solar_charger`) to avoid confusion with
@@ -30,6 +30,11 @@ integrations already use.
   keeps a charging reserve below its minimum SoC and can optionally feed the cars during the day.
   With its voltage sensor set, a battery the inverter can't see (0 V, e.g. when too cold) is left
   out entirely, and a *Home battery explanation* sensor says what it's doing and why.
+- **Main fuse protection**: tell it your main fuse (e.g. 3 × 25 A) and the car is slowed down or
+  paused so house plus car never trips the main breaker (Auto and Max modes). Uses per-phase meter
+  readings when available.
+- **Any supply**: single-phase, three-phase, or North American 120/240 V split-phase. The voltage
+  comes from a sensor or your Home Assistant country; cars can charge on 1, 2 or 3 phases.
 - **Several cars on one Wall Connector**: the Wall Connector's VIN sensor tells which car is
   plugged in, and priorities decide who goes first.
 - **Where the charge came from**: live power and energy counters for car charging from solar,
@@ -73,6 +78,7 @@ The short version; the [setup guide](docs/SETUP.md) has every step in detail.
 1. **Settings → Devices & services → Add integration → Tesla Sun Charge.**
 2. Confirm the detected **grid and solar** sensors. Tick *Grid power is positive when exporting*
    if your meter shows export as positive. The dialog shows the current readings to help.
+   Then describe the **grid connection**: phases, main fuse (optional) and voltage.
 3. Confirm the **home battery** sensors and enter its usable capacity, or skip if you have none.
    The voltage and temperature sensors are optional; they let it spot an offline or cold battery.
 4. Confirm the **charger** sensors (Wall Connector power and the plugged-in VIN sensor).
@@ -115,7 +121,7 @@ Every 30 seconds:
    charging power − the battery's reserve (below its minimum SoC, and never more than the
    battery is actually taking) − the power buffer.
 2. Cars are served by priority. Current = available power ÷ (voltage × phases), between the
-   car's minimum and maximum.
+   car's minimum and maximum, and never more than the main fuse leaves free (also in Max mode).
 3. A car starts once enough surplus has lasted the start delay, and stops once too little has
    lasted the stop delay. Meanwhile it holds the minimum current.
 4. If grid data is missing or stale, the integration doesn't increase the current and

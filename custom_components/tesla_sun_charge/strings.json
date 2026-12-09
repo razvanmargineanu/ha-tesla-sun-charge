@@ -15,6 +15,26 @@
           "pv_power": "Optional. Total live solar production; used for house consumption and the charging split."
         }
       },
+      "connection": {
+        "title": "Grid connection",
+        "description": "How your house is connected to the grid. Your Home Assistant country is **{country}**, so the standard is **{standard}**. The voltage sensor reads **{voltage_now}**.\n\nThe main fuse protects you from tripping the main breaker: the car is slowed down or paused so the house and car together stay under it.",
+        "data": {
+          "house_phases": "Phases of the house's grid connection",
+          "main_fuse": "Main fuse (A per phase)",
+          "grid_voltage": "Grid voltage sensor",
+          "phase_power_l1": "Grid power, phase 1 (L1)",
+          "phase_power_l2": "Grid power, phase 2 (L2)",
+          "phase_power_l3": "Grid power, phase 3 (L3)"
+        },
+        "data_description": {
+          "house_phases": "1 = single-phase. 2 = North American 120/240 V split-phase (two legs). 3 = three-phase (most of Europe).",
+          "main_fuse": "Optional. The most current the whole house may draw from the grid on each phase before the main breaker trips, e.g. 25 for 3 × 25 A. The car is slowed down or paused so house plus car stays 2 A under it, in Auto and Max mode (Manual leaves the car alone). Leave empty for no limit.",
+          "grid_voltage": "Optional. Voltage of one phase (e.g. the Wall Connector's Grid voltage). Without it the standard for your Home Assistant country is used: 230 V, or 120/240 V in North America.",
+          "phase_power_l1": "Optional, all three or none. Grid power per phase with the same sign as the grid power sensor. Lets the main fuse limit see the most loaded phase instead of assuming an even spread.",
+          "phase_power_l2": "Optional. See phase 1.",
+          "phase_power_l3": "Optional. See phase 1."
+        }
+      },
       "battery": {
         "title": "Home battery",
         "description": "Right now the battery power reads **{battery_now}** and its level **{soc_now}**.",
@@ -59,7 +79,7 @@
     "step": {
       "init": {
         "title": "Site setup",
-        "description": "Grid now **{grid_now}**, solar **{pv_now}**, battery **{battery_now}** at **{soc_now}**.",
+        "description": "Grid now **{grid_now}**, solar **{pv_now}**, battery **{battery_now}** at **{soc_now}**. Country standard: **{standard}**.",
         "data": {
           "grid_power": "Grid power sensor",
           "grid_export_positive": "Grid power is positive when exporting",
@@ -71,7 +91,13 @@
           "charger_power": "Charger power sensor",
           "charger_vin": "Plugged-in car VIN sensor",
           "battery_voltage": "Home battery voltage sensor",
-          "battery_temperature": "Home battery temperature sensor"
+          "battery_temperature": "Home battery temperature sensor",
+          "house_phases": "Phases of the house's grid connection",
+          "main_fuse": "Main fuse (A per phase)",
+          "grid_voltage": "Grid voltage sensor",
+          "phase_power_l1": "Grid power, phase 1 (L1)",
+          "phase_power_l2": "Grid power, phase 2 (L2)",
+          "phase_power_l3": "Grid power, phase 3 (L3)"
         },
         "data_description": {
           "grid_power": "Live power at the grid connection (your meter).",
@@ -84,7 +110,13 @@
           "charger_power": "Optional. Measured power of the wallbox (e.g. Wall Connector total power). More accurate than the car's own value.",
           "charger_vin": "Optional. Sensor with the VIN of the car currently on the Wall Connector (Tesla Fleet). Lets the integration know which car is plugged in.",
           "battery_voltage": "Optional. If it reads 0 V, the battery is treated as offline: no power is held back for it or expected from it.",
-          "battery_temperature": "Optional. Shown on the dashboard and used to explain why a cold battery won't charge."
+          "battery_temperature": "Optional. Shown on the dashboard and used to explain why a cold battery won't charge.",
+          "house_phases": "1 = single-phase. 2 = North American 120/240 V split-phase (two legs). 3 = three-phase (most of Europe).",
+          "main_fuse": "Optional. The most current the whole house may draw from the grid on each phase before the main breaker trips, e.g. 25 for 3 × 25 A. The car is slowed down or paused so house plus car stays 2 A under it, in Auto and Max mode (Manual leaves the car alone). Leave empty for no limit.",
+          "grid_voltage": "Optional. Voltage of one phase (e.g. the Wall Connector's Grid voltage). Without it the standard for your Home Assistant country is used: 230 V, or 120/240 V in North America.",
+          "phase_power_l1": "Optional, all three or none. Grid power per phase with the same sign as the grid power sensor. Lets the main fuse limit see the most loaded phase instead of assuming an even spread.",
+          "phase_power_l2": "Optional. See phase 1.",
+          "phase_power_l3": "Optional. See phase 1."
         }
       }
     },
@@ -124,7 +156,7 @@
             "priority": "1 is served first when several cars charge at the same time.",
             "min_amps": "Lowest current the car charges with (usually 6 A).",
             "max_amps": "Highest current allowed (car, wallbox and wiring limit).",
-            "phases": "Phases the wallbox supplies (3 for a three-phase Wall Connector).",
+            "phases": "Phases the charger uses. 1 for single-phase and for North American 240 V (the car sees 240 V across two legs); 2 for two phases of a three-phase supply; 3 for three-phase.",
             "car_battery_capacity": "Optional. Used later for charging targets."
           }
         },
@@ -142,7 +174,7 @@
             "priority": "1 is served first when several cars charge at the same time.",
             "min_amps": "Lowest current the car charges with (usually 6 A).",
             "max_amps": "Highest current allowed (car, wallbox and wiring limit).",
-            "phases": "Phases the wallbox supplies (3 for a three-phase Wall Connector).",
+            "phases": "Phases the charger uses. 1 for single-phase and for North American 240 V (the car sees 240 V across two legs); 2 for two phases of a three-phase supply; 3 for three-phase.",
             "car_battery_capacity": "Optional. Used later for charging targets."
           }
         }
@@ -259,7 +291,8 @@
           "waiting_to_stop": "Not enough solar, waiting to stop",
           "waiting_to_start": "Enough solar, waiting to start",
           "not_enough_solar": "Not enough solar",
-          "grid_data_unavailable": "Grid data unavailable"
+          "grid_data_unavailable": "Grid data unavailable",
+          "fuse_limit": "Paused by the main fuse limit"
         }
       },
       "reason": {
@@ -277,6 +310,22 @@
       },
       "home_battery_explanation": {
         "name": "Home battery explanation"
+      }
+    }
+  },
+  "selector": {
+    "house_phases": {
+      "options": {
+        "1": "1 (single-phase)",
+        "2": "2 (split-phase 120/240 V)",
+        "3": "3 (three-phase)"
+      }
+    },
+    "phases": {
+      "options": {
+        "1": "1 (single-phase, or 240 V split-phase)",
+        "2": "2 (two phases of a three-phase supply)",
+        "3": "3 (three-phase)"
       }
     }
   }

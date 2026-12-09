@@ -208,6 +208,8 @@ async def test_setup_assistant_full_flow(hass: HomeAssistant) -> None:
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_GRID_POWER: GRID, CONF_GRID_EXPORT_POSITIVE: True, CONF_PV_POWER: PV}
     )
+    assert result["step_id"] == "connection"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"house_phases": "3"})
     assert result["step_id"] == "battery"
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
@@ -224,7 +226,9 @@ async def test_setup_assistant_full_flow(hass: HomeAssistant) -> None:
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == {
-        k: v for k, v in SITE_DATA.items() if k not in (CONF_BATTERY_VOLTAGE, CONF_BATTERY_TEMPERATURE)
+        **{k: v for k, v in SITE_DATA.items() if k not in (CONF_BATTERY_VOLTAGE, CONF_BATTERY_TEMPERATURE)},
+        "house_phases": 3,  # suggested from the country (default: Europe)
+        "main_fuse": 0.0,  # none set
     }
 
 
@@ -707,3 +711,32 @@ async def test_offline_home_battery_is_not_counted(hass: HomeAssistant) -> None:
     await data.async_refresh()
     await hass.async_block_till_done()
     assert hass.states.get(eid(hass, "sensor", "home_battery_state")).state == "charging"
+
+
+async def test_main_fuse_caps_max_mode(hass: HomeAssistant, fleet_car: str) -> None:
+    """3 x 25 A fuse, house importing 4.6 kW (about 6.7 A per phase): the car gets 16 A at most."""
+    set_site(hass, -4600)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={**SITE_DATA, "main_fuse": 25, "house_phases": 3},
+        unique_id=DOMAIN,
+        subentries_data=[car_subentry(fleet_car)],
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": eid(hass, "select", "mode"), "option": "max"}, blocking=True
+    )
+    await refresh(hass, entry)
+    status = hass.states.get(eid(hass, "sensor", "status"))
+    assert status.state == "max_mode"
+    assert status.attributes["fuse_free_amps"] == pytest.approx(25 - 2 - 4600 / 690, abs=0.1)
+    assert hass.states.get(eid(hass, "sensor", "target_current")).state == "16"
+
+    # Oven and heat pump on: 14 kW import leaves about 2.7 A, below the 6 A minimum.
+    set_site(hass, -14000)
+    await refresh(hass, entry)
+    assert hass.states.get(eid(hass, "sensor", "status")).state == "fuse_limit"
+    reason = hass.states.get(eid(hass, "sensor", "reason")).state
+    assert "25 A main fuse" in reason

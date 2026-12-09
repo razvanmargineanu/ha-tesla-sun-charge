@@ -50,8 +50,12 @@ from .const import (
     CONF_DEVICE_ID,
     CONF_GRID_EXPORT_POSITIVE,
     CONF_GRID_POWER,
+    CONF_GRID_VOLTAGE,
+    CONF_HOUSE_PHASES,
+    CONF_MAIN_FUSE,
     CONF_MAX_AMPS,
     CONF_MIN_AMPS,
+    CONF_PHASE_POWER,
     CONF_PHASES,
     CONF_PLATFORM,
     CONF_PRIORITY,
@@ -63,6 +67,7 @@ from .const import (
     DOMAIN,
     MAX_AMPS_LIMIT,
     SUBENTRY_CAR,
+    supply_standard,
 )
 from .discovery import async_suggest
 
@@ -84,6 +89,21 @@ def _grid_schema() -> vol.Schema:
             vol.Required(CONF_GRID_POWER): POWER_SENSOR,
             vol.Required(CONF_GRID_EXPORT_POSITIVE, default=False): BooleanSelector(),
             vol.Optional(CONF_PV_POWER): POWER_SENSOR,
+        }
+    )
+
+
+def _connection_schema() -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Required(CONF_HOUSE_PHASES, default="3"): SelectSelector(
+                SelectSelectorConfig(options=["1", "2", "3"], translation_key=CONF_HOUSE_PHASES)
+            ),
+            vol.Optional(CONF_MAIN_FUSE): NumberSelector(
+                NumberSelectorConfig(min=0, max=1000, step=1, unit_of_measurement="A", mode=NumberSelectorMode.BOX)
+            ),
+            vol.Optional(CONF_GRID_VOLTAGE): ANY_SENSOR,
+            **{vol.Optional(k): POWER_SENSOR for k in CONF_PHASE_POWER},
         }
     )
 
@@ -112,6 +132,15 @@ def _charger_schema() -> vol.Schema:
     )
 
 
+def _clean_site(user_input: dict[str, Any]) -> dict[str, Any]:
+    """Store numbers as numbers; an empty main fuse means no limit (0)."""
+    data = dict(user_input)
+    if CONF_HOUSE_PHASES in data:
+        data[CONF_HOUSE_PHASES] = int(data[CONF_HOUSE_PHASES])
+    data[CONF_MAIN_FUSE] = float(data.get(CONF_MAIN_FUSE) or 0)
+    return data
+
+
 def _validate(hass: HomeAssistant, data: dict[str, Any], keys: tuple[str, ...]) -> dict[str, str]:
     errors = {}
     for key in keys:
@@ -124,6 +153,16 @@ def _grid_placeholders(hass: HomeAssistant, data: dict[str, Any]) -> dict[str, s
     return {
         "grid_now": _current(hass, data.get(CONF_GRID_POWER)),
         "pv_now": _current(hass, data.get(CONF_PV_POWER)),
+    }
+
+
+def _connection_placeholders(hass: HomeAssistant, data: dict[str, Any]) -> dict[str, str]:
+    phase_v, car_v, phases = supply_standard(hass.config.country)
+    standard = f"{phase_v:.0f}/{car_v:.0f} V split-phase" if phases == 2 else f"{phase_v:.0f} V per phase"
+    return {
+        "country": hass.config.country or "not set",
+        "standard": standard,
+        "voltage_now": _current(hass, data.get(CONF_GRID_VOLTAGE)),
     }
 
 
@@ -158,18 +197,35 @@ class SolarChargerConfigFlow(ConfigFlow, domain=DOMAIN):
         self._abort_if_unique_id_configured()
         if not self._suggested:
             self._suggested = await async_suggest(self.hass)
+            self._suggested.setdefault(CONF_HOUSE_PHASES, str(supply_standard(self.hass.config.country)[2]))
         errors: dict[str, str] = {}
         if user_input is not None:
             errors = _validate(self.hass, user_input, (CONF_GRID_POWER, CONF_PV_POWER))
             if not errors:
                 self._data.update(user_input)
-                return await self.async_step_battery()
+                return await self.async_step_connection()
         values = user_input or self._suggested
         return self.async_show_form(
             step_id="user",
             data_schema=self.add_suggested_values_to_schema(_grid_schema(), values),
             errors=errors,
             description_placeholders=_grid_placeholders(self.hass, values),
+        )
+
+    async def async_step_connection(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """The grid connection: phases, voltage and the main fuse."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = _validate(self.hass, user_input, (CONF_GRID_VOLTAGE, *CONF_PHASE_POWER))
+            if not errors:
+                self._data.update(_clean_site(user_input))
+                return await self.async_step_battery()
+        values = user_input or self._suggested
+        return self.async_show_form(
+            step_id="connection",
+            data_schema=self.add_suggested_values_to_schema(_connection_schema(), values),
+            errors=errors,
+            description_placeholders=_connection_placeholders(self.hass, values),
         )
 
     async def async_step_battery(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -211,7 +267,14 @@ class SolarChargerOptionsFlow(OptionsFlow):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         current = {**self.config_entry.data, **self.config_entry.options}
-        schema = vol.Schema({**_grid_schema().schema, **_battery_schema().schema, **_charger_schema().schema})
+        schema = vol.Schema(
+            {
+                **_grid_schema().schema,
+                **_connection_schema().schema,
+                **_battery_schema().schema,
+                **_charger_schema().schema,
+            }
+        )
         errors: dict[str, str] = {}
         if user_input is not None:
             errors = _validate(
@@ -220,6 +283,8 @@ class SolarChargerOptionsFlow(OptionsFlow):
                 (
                     CONF_GRID_POWER,
                     CONF_PV_POWER,
+                    CONF_GRID_VOLTAGE,
+                    *CONF_PHASE_POWER,
                     CONF_BATTERY_POWER,
                     CONF_BATTERY_SOC,
                     CONF_BATTERY_VOLTAGE,
@@ -229,14 +294,17 @@ class SolarChargerOptionsFlow(OptionsFlow):
                 ),
             )
             if not errors:
-                return self.async_create_entry(data=user_input)
+                return self.async_create_entry(data=_clean_site(user_input))
         values = user_input or current
+        if CONF_HOUSE_PHASES in values:
+            values = {**values, CONF_HOUSE_PHASES: str(values[CONF_HOUSE_PHASES])}
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(schema, values),
             errors=errors,
             description_placeholders={
                 **_grid_placeholders(self.hass, values),
+                **_connection_placeholders(self.hass, values),
                 **_battery_placeholders(self.hass, values),
             },
         )
@@ -259,7 +327,7 @@ def _car_schema() -> vol.Schema:
                 )
             ),
             vol.Required(CONF_PHASES, default=str(DEFAULT_PHASES)): SelectSelector(
-                SelectSelectorConfig(options=["1", "3"])
+                SelectSelectorConfig(options=["1", "2", "3"], translation_key=CONF_PHASES)
             ),
             vol.Optional(CONF_CAR_BATTERY_CAPACITY): NumberSelector(
                 NumberSelectorConfig(min=0, max=250, step=0.1, unit_of_measurement="kWh", mode=NumberSelectorMode.BOX)

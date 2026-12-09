@@ -22,6 +22,8 @@ from .const import (
     CONF_CHARGER_POWER,
     CONF_CHARGER_VIN,
     CONF_GRID_POWER,
+    CONF_GRID_VOLTAGE,
+    CONF_PHASE_POWER,
     CONF_PV_POWER,
 )
 
@@ -143,6 +145,18 @@ def suggest(candidates: Iterable[Candidate], anchors: EnergyAnchors) -> dict[str
             if c.platform == "tesla_fleet" and c.translation_key == "wall_connector_power":
                 result[CONF_CHARGER_POWER] = c.entity_id
                 break
+    # Per-phase grid power: the grid sensor's own _l1/_l2/_l3 siblings.
+    if grid := result.get(CONF_GRID_POWER):
+        ids = {c.entity_id for c in cands}
+        siblings = [f"{grid}_{p}" for p in ("l1", "l2", "l3")]
+        if all(s in ids for s in siblings):
+            result.update(zip(CONF_PHASE_POWER, siblings, strict=True))
+
+    # One phase's voltage: the Wall Connector measures it.
+    for c in cands:
+        if c.platform == "tesla_wall_connector" and "grid_voltage" in c.entity_id:
+            result[CONF_GRID_VOLTAGE] = c.entity_id
+            break
     for c in cands:
         if c.platform == "tesla_fleet" and c.translation_key == "vin":
             result[CONF_CHARGER_VIN] = c.entity_id

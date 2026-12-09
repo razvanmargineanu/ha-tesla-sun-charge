@@ -40,6 +40,10 @@ def fmt_wait(now: datetime, until: datetime | None) -> str:
     return f"in {minutes} min"
 
 
+def _amps(value: float | None) -> str:
+    return "?" if value is None else f"{round(value)} A"
+
+
 def _pct(value: float | None) -> str:
     return "?" if value is None else f"{round(value)}%"
 
@@ -52,7 +56,14 @@ def _surplus(avail: float | None) -> str:
     return fmt_power(avail)
 
 
-def explain(decision: Decision, car: CarState, now: datetime, *, control_enabled: bool) -> str:
+def explain(
+    decision: Decision,
+    car: CarState,
+    now: datetime,
+    *,
+    control_enabled: bool,
+    main_fuse_a: float | None = None,
+) -> str:
     """Why the car is (not) charging, with the numbers behind it."""
     r = decision.reason
     avail = decision.available_w
@@ -111,8 +122,16 @@ def explain(decision: Decision, car: CarState, now: datetime, *, control_enabled
             text = f"Not enough solar: surplus {_surplus(avail)}, needs {needed} to start at {car.min_amps} A."
     elif r == Reason.GRID_DATA_UNAVAILABLE:
         text = "The grid power reading is missing or older than 2 minutes, so solar charging is paused."
+    elif r == Reason.FUSE_LIMIT:
+        free = max(math.floor(decision.fuse_free_a or 0), 0)
+        text = (
+            f"Paused to protect your {_amps(main_fuse_a)} main fuse: the house is using most of it. "
+            f"Only {free} A is left and the car needs {car.min_amps} A."
+        )
     else:
         text = str(r)
+    if decision.fuse_capped:
+        text += f" Capped at {decision.amps} A by your {_amps(main_fuse_a)} main fuse (the house uses the rest)."
 
     acts = decision.action == Action.STOP or (decision.action == Action.CHARGE and not car.charging)
     if not control_enabled and acts and car.mode != Mode.MANUAL:

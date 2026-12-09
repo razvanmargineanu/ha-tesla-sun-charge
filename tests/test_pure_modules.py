@@ -257,3 +257,26 @@ def test_suggest_prefers_energy_dashboard_device() -> None:
     cands = [_c("sensor.a_grid_power", dev="other"), _c("sensor.b_grid_power", dev="meter")]
     s = suggest(cands, EnergyAnchors(grid=frozenset({"meter"})))
     assert s[CONF_GRID_POWER] == "sensor.b_grid_power"
+
+
+def test_supply_standard() -> None:
+    from custom_components.tesla_sun_charge.const import supply_standard
+
+    assert supply_standard("RO") == (230.0, 230.0, 3)
+    assert supply_standard(None) == (230.0, 230.0, 3)
+    assert supply_standard("US") == (120.0, 240.0, 2)
+    assert supply_standard("JP") == (100.0, 200.0, 2)
+
+
+def test_suggest_phase_power_and_voltage() -> None:
+    from custom_components.tesla_sun_charge.const import CONF_GRID_VOLTAGE, CONF_PHASE_POWER
+
+    cands = [
+        Candidate("sensor.meter_active_power", None, "power", "W", "modbus"),
+        *(Candidate(f"sensor.meter_active_power_{p}", None, "power", "W", "modbus") for p in ("l1", "l2", "l3")),
+        Candidate("sensor.wc_grid_voltage", None, "voltage", "V", "tesla_wall_connector"),
+    ]
+    got = suggest(cands, EnergyAnchors())
+    assert got[CONF_GRID_POWER] == "sensor.meter_active_power"
+    assert [got[k] for k in CONF_PHASE_POWER] == [f"sensor.meter_active_power_{p}" for p in ("l1", "l2", "l3")]
+    assert got[CONF_GRID_VOLTAGE] == "sensor.wc_grid_voltage"

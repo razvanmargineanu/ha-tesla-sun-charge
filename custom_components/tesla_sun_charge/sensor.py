@@ -219,6 +219,8 @@ class CarStatusSensor(CarEntity, SensorEntity):
             "at_home": snap.state.at_home,
             "charging": snap.state.charging,
             "actual_amps": snap.state.actual_amps,
+            "fuse_free_amps": None if snap.decision.fuse_free_a is None else round(snap.decision.fuse_free_a, 1),
+            "fuse_capped": snap.decision.fuse_capped,
         }
 
     @callback
@@ -240,7 +242,8 @@ class CarReasonSensor(CarEntity, SensorEntity):
         if snap is None:
             return None
         control = bool(self.coordinator.site_settings.get(SET_CONTROL_ENABLED))
-        text = explain(snap.decision, snap.state, dt_util.utcnow(), control_enabled=control)
+        fuse = self.coordinator.data.settings.main_fuse_a if self.coordinator.data.settings else None
+        text = explain(snap.decision, snap.state, dt_util.utcnow(), control_enabled=control, main_fuse_a=fuse)
         if self.car.last_error:
             text = f"Last command failed: {self.car.last_error}. {text}"
         return text[:MAX_LENGTH]

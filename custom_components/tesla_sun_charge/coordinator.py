@@ -39,8 +39,12 @@ from .const import (
     CONF_DEVICE_ID,
     CONF_GRID_EXPORT_POSITIVE,
     CONF_GRID_POWER,
+    CONF_GRID_VOLTAGE,
+    CONF_HOUSE_PHASES,
+    CONF_MAIN_FUSE,
     CONF_MAX_AMPS,
     CONF_MIN_AMPS,
+    CONF_PHASE_POWER,
     CONF_PHASES,
     CONF_PLATFORM,
     CONF_PRIORITY,
@@ -69,9 +73,9 @@ from .const import (
     SUBENTRY_CAR,
     SWITCH_COMMAND_INTERVAL,
     UPDATE_INTERVAL,
+    supply_standard,
 )
 from .control import (
-    DEFAULT_VOLTAGE,
     MIN_PLAUSIBLE_VOLTAGE,
     Action,
     CarState,
@@ -315,7 +319,18 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         sun = self._state("sun.sun")
         daytime = sun is not None and sun.state == "above_horizon"
         voltage = self.battery_voltage(now)
+        invert = cfg.get(CONF_GRID_EXPORT_POSITIVE, False)
+        phase_w = None
+        if any(cfg.get(k) for k in CONF_PHASE_POWER):
+            readings = [
+                self._read(ValueSource(cfg.get(k), invert=invert), Kind.POWER, now, GRID_MAX_AGE)
+                for k in CONF_PHASE_POWER
+                if cfg.get(k)
+            ]
+            if all(r is not None for r in readings):
+                phase_w = tuple(readings)
         return SiteState(
+            phase_w=phase_w,
             grid_w=grid,
             battery_w=battery_w,
             battery_soc=soc,
@@ -323,6 +338,17 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
             battery_offline=voltage is not None and voltage < BATTERY_OFFLINE_V,
             battery_temp_c=self._temperature_c(cfg.get(CONF_BATTERY_TEMPERATURE)),
         ), pv
+
+    def supply(self, now: datetime | None = None) -> tuple[float, float]:
+        """(phase voltage, voltage a car charges with) from a sensor or the country's standard."""
+        std_phase, std_car, _ = supply_standard(self.hass.config.country)
+        measured = self._read(ValueSource(self.config.get(CONF_GRID_VOLTAGE)), Kind.VOLTAGE, now or dt_util.utcnow())
+        phase = measured if measured is not None and measured > MIN_PLAUSIBLE_VOLTAGE else std_phase
+        return phase, phase * std_car / std_phase
+
+    def house_phases(self) -> int:
+        _, _, usual = supply_standard(self.hass.config.country)
+        return int(self.config.get(CONF_HOUSE_PHASES) or usual)
 
     def battery_voltage(self, now: datetime) -> float | None:
         return self._read(ValueSource(self.config.get(CONF_BATTERY_VOLTAGE)), Kind.VOLTAGE, now)
@@ -385,6 +411,7 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         sub = self.config_entry.subentries[car.subentry_id].data
         phases = int(sub.get(CONF_PHASES, DEFAULT_PHASES))
         voltage = num(Role.VOLTAGE, Kind.VOLTAGE)
+        _, car_v = self.supply(now)
         actual_amps = num(Role.ACTUAL_CURRENT, Kind.CURRENT) or 0.0
         # Fleet data can be minutes old; the Wall Connector reports every few
         # seconds. When it says this car is on it, trust its power.
@@ -395,7 +422,7 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
             at_home = True  # it's on our Wall Connector
         if on_charger and charger_w is not None:
             charging = charger_w > CHARGER_ACTIVE_W
-            per_amp = (voltage if voltage and voltage > MIN_PLAUSIBLE_VOLTAGE else DEFAULT_VOLTAGE) * max(phases, 1)
+            per_amp = (voltage if voltage and voltage > MIN_PLAUSIBLE_VOLTAGE else car_v) * max(phases, 1)
             actual_amps = charger_w / per_amp if charging else 0.0
 
         return CarState(
@@ -414,6 +441,7 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
             charge_limit=num(Role.CHARGE_LIMIT, Kind.PERCENT),
             actual_amps=actual_amps,
             voltage=voltage,
+            default_voltage=car_v,
         )
 
     def _settings(self) -> Settings:
@@ -426,6 +454,9 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
             battery_max_discharge_w=float(s[SET_BATTERY_MAX_DISCHARGE]),
             start_delay=timedelta(minutes=float(s[SET_START_DELAY])),
             stop_delay=timedelta(minutes=float(s[SET_STOP_DELAY])),
+            main_fuse_a=float(self.config.get(CONF_MAIN_FUSE) or 0) or None,
+            house_phases=self.house_phases(),
+            voltage=self.supply()[0],
         )
 
     # ------------------------------------------------------------------ cycle

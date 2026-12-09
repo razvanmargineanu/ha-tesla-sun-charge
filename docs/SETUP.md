@@ -143,12 +143,25 @@ live value of what you pick, so you can check it against your inverter's app.
      import as positive (leave it unticked). Check the live value: while you export it should
      match the sign you chose.
    - *Solar power sensor*: optional, total PV production.
-2. **Home battery** (leave empty if you have none)
+2. **Grid connection**
+   - *Phases*: 1 (single-phase), 2 (North American 120/240 V split-phase) or 3 (three-phase).
+     It is pre-filled from your Home Assistant country.
+   - *Main fuse*: optional but recommended. The current per phase your house may draw before
+     the main breaker trips, e.g. 25 for 3 × 25 A or 200 for a 200 A panel. The car is slowed
+     down or paused so house plus car stays 2 A under it, also in Max mode. Its Reason says so:
+     *Capped at 9 A by your 25 A main fuse*.
+   - *Grid voltage sensor*: optional, e.g. the Wall Connector's *Grid voltage*. Without it the
+     country's standard is used (230 V; 120/240 V in North America; 100/200 V in Japan).
+   - *Grid power per phase* (L1, L2, L3): optional, all three or none, same sign as the grid
+     power sensor. Many inverters and meters have them (sometimes disabled by default: enable
+     them in the entity settings). With them the fuse limit watches the most loaded phase;
+     without them it assumes the house load is spread evenly, which an oven on one phase isn't.
+3. **Home battery** (leave empty if you have none)
    - *Battery power sensor* and *Battery power is positive while charging*.
    - *State of charge*, *usable capacity* (enter the real figure if the inverter reports a wrong
      one).
    - *Voltage* and *temperature*: optional. At 0 V the battery is treated as offline.
-3. **Charger**
+4. **Charger**
    - *Charger power sensor*: the Wall Connector's **Total power**.
    - *Plugged-in car VIN sensor*: Tesla Fleet's Wall Connector **Vehicle** sensor.
 
@@ -166,11 +179,12 @@ Then check the limits:
 |---|---|
 | Minimum current | 6 A for Teslas. Lower is not accepted by the car. |
 | Maximum current | The lowest of: your Wall Connector's setting, the circuit breaker, the car. 16 A for 11 kW three-phase. |
-| Phases | 3 for a three-phase supply, 1 for single-phase. |
+| Phases | What the charger uses: 3 for three-phase, 2 for two phases of a three-phase supply, 1 for single-phase **and** for North American 240 V (the car sees 240 V across two legs). |
 | Priority | Only matters with several cars: 1 is served first. |
 
 Note the minimum: at 6 A on three phases the car needs about **4.1 kW** of spare power to start
-(about 1.4 kW on single phase). Below that it waits.
+(about 2.8 kW on two phases, 1.4 kW on single phase at 230 V, 1.4 kW at 240 V in North America).
+Below that it waits.
 
 ## 7. Try it in dry run, then switch it on
 
@@ -240,6 +254,11 @@ Shorten the stop delay or raise the power buffer if you'd rather it stopped soon
 **The home battery doesn't charge and power is held back for it.** Set the battery voltage
 sensor (Configure). The *Home battery explanation* sensor says whether it is offline, too cold or
 simply full-current limited; power is only held back for what the battery really takes.
+
+**"Paused to protect your main fuse".** The house plus the car's minimum current would exceed
+the main fuse. It starts again when the house uses less. If it happens with little load, check
+the fuse size and, if you set per-phase sensors, their sign (import must be positive like the
+grid sensor's import).
 
 **Status reacts slowly.** Settings and car changes are applied within about a second; grid
 changes on the next 30-second cycle. Tesla's car data itself can lag by minutes; the Wall

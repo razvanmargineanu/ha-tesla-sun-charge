@@ -20,6 +20,7 @@ DEFAULT_VOLTAGE = 230.0
 MIN_PLAUSIBLE_VOLTAGE = 70.0
 CHARGE_LIMIT_HYSTERESIS = 3  # percentage points below the car's own limit
 DAYTIME_DISCHARGE_START_MARGIN = 10  # SoC points above min SoC to start
+FUSE_MARGIN_A = 2.0  # stay this far under the main fuse
 
 
 class Mode(StrEnum):
@@ -56,6 +57,7 @@ class Reason(StrEnum):
     WAITING_TO_START = "waiting_to_start"
     NOT_ENOUGH_SOLAR = "not_enough_solar"
     GRID_DATA_UNAVAILABLE = "grid_data_unavailable"
+    FUSE_LIMIT = "fuse_limit"
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,8 @@ class SiteState:
     # The inverter sees no battery (0 V): it can neither charge nor discharge.
     battery_offline: bool = False
     battery_temp_c: float | None = None
+    # Grid power per phase (same sign as grid_w), if the meter reports it.
+    phase_w: tuple[float, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -82,6 +86,10 @@ class Settings:
     battery_max_discharge_w: float = 0.0
     start_delay: timedelta = timedelta(minutes=5)
     stop_delay: timedelta = timedelta(minutes=5)
+    # The grid connection: the most current per phase the house may draw.
+    main_fuse_a: float | None = None
+    house_phases: int = 3
+    voltage: float = DEFAULT_VOLTAGE
 
 
 @dataclass(frozen=True)
@@ -106,13 +114,14 @@ class CarState:
     charge_limit: float | None = None
     actual_amps: float = 0.0
     voltage: float | None = None  # measured; implausible values are ignored
+    default_voltage: float = DEFAULT_VOLTAGE  # used when there is no plausible measurement
 
     @property
     def effective_voltage(self) -> float:
         """Measured voltage if plausible, otherwise the default."""
         if self.voltage is not None and self.voltage > MIN_PLAUSIBLE_VOLTAGE:
             return self.voltage
-        return DEFAULT_VOLTAGE
+        return self.default_voltage
 
     @property
     def watts_per_amp(self) -> float:
@@ -137,6 +146,8 @@ class Decision:
     available_w: float | None = None  # power this car could use (after higher priorities)
     needed_w: float | None = None  # power needed to start or keep charging
     until: datetime | None = None  # when a pending start or stop happens
+    fuse_free_a: float | None = None  # current the main fuse still allows for this car
+    fuse_capped: bool = False  # amps were lowered to stay under the main fuse
 
 
 @dataclass
@@ -153,6 +164,7 @@ class Result:
     decisions: list[Decision]
     battery_discharge_active: bool
     breakdown: dict[str, float] | None = None
+    fuse_free_a: float | None = None  # current the main fuse allows for all cars together
 
 
 def solar_controlled(car: CarState) -> bool:
@@ -201,6 +213,28 @@ def available_power(
     return None if parts is None else sum(parts.values())
 
 
+def fuse_headroom(site: SiteState, cars: list[CarState], settings: Settings) -> float | None:
+    """Current (A per phase) the cars may draw in total without tripping the main fuse.
+
+    None if no main fuse is set. Without grid data only the fuse itself counts.
+    With per-phase readings the most loaded phase decides; that is safe whatever
+    phase a car is on, assuming the cars charge on the same phases. Otherwise the
+    house's import (without the cars) is assumed to be spread evenly.
+    """
+    if not settings.main_fuse_a:
+        return None
+    limit = settings.main_fuse_a - FUSE_MARGIN_A
+    if site.grid_w is None:
+        return max(limit, 0.0)
+    car_a = sum(c.actual_amps for c in cars if c.charging)
+    if site.phase_w:
+        worst = max(site.phase_w) / settings.voltage
+        return max(limit - worst + car_a, 0.0)
+    car_w = sum(c.power_w for c in cars)
+    house_a = max(site.grid_w - car_w, 0.0) / (settings.voltage * max(settings.house_phases, 1))
+    return max(limit - house_a, 0.0)
+
+
 class Controller:
     """Keeps the hysteresis state between cycles."""
 
@@ -234,13 +268,20 @@ class Controller:
         breakdown = power_breakdown(site, cars, settings, discharge)
         avail = None if breakdown is None else sum(breakdown.values())
 
+        fuse = fuse_headroom(site, cars, settings)
         order = sorted(cars, key=lambda c: (c.priority, not c.charging, c.car_id))
         by_id: dict[str, Decision] = {}
         remaining = avail
+        fuse_left = fuse
         for car in order:
             timers = self._timers.setdefault(car.car_id, _Timers())
             decision, used = self._decide_car(now, car, remaining, settings, timers)
             decision = replace(decision, available_w=remaining)
+            if fuse_left is not None:
+                decision = _cap_to_fuse(decision, car, fuse_left)
+                if decision.action == Action.CHARGE:
+                    fuse_left -= decision.amps
+                    used = min(used, decision.amps * car.watts_per_amp)
             if remaining is not None:
                 remaining -= used
             by_id[car.car_id] = decision
@@ -255,6 +296,7 @@ class Controller:
             decisions=[by_id[c.car_id] for c in cars],
             battery_discharge_active=discharge,
             breakdown=breakdown,
+            fuse_free_a=fuse,
         )
 
     def _decide_car(
@@ -362,6 +404,18 @@ class Controller:
         return Decision(car.car_id, Action.CHARGE, Reason.SOLAR, amps), amps * wpa
 
 
+def _cap_to_fuse(decision: Decision, car: CarState, free_a: float) -> Decision:
+    """Lower the current to what the main fuse allows; stop below the car's minimum."""
+    decision = replace(decision, fuse_free_a=free_a)
+    if decision.action != Action.CHARGE or decision.amps <= free_a:
+        return decision
+    allowed = math.floor(free_a)
+    if allowed >= car.min_amps:
+        return replace(decision, amps=allowed, fuse_capped=True)
+    action = Action.STOP if car.charging else Action.NONE
+    return replace(decision, action=action, reason=Reason.FUSE_LIMIT, amps=0, until=None)
+
+
 __all__ = [
     "Action",
     "CarState",
@@ -373,6 +427,7 @@ __all__ = [
     "Settings",
     "SiteState",
     "available_power",
+    "fuse_headroom",
     "power_breakdown",
     "solar_controlled",
 ]

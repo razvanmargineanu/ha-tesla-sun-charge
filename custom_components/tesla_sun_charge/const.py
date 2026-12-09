@@ -29,6 +29,10 @@ CONF_BATTERY_VOLTAGE: Final = "battery_voltage"
 CONF_BATTERY_TEMPERATURE: Final = "battery_temperature"
 CONF_CHARGER_POWER: Final = "charger_power"
 CONF_CHARGER_VIN: Final = "charger_vin"
+CONF_HOUSE_PHASES: Final = "house_phases"
+CONF_MAIN_FUSE: Final = "main_fuse"
+CONF_GRID_VOLTAGE: Final = "grid_voltage"
+CONF_PHASE_POWER: Final = ("phase_power_l1", "phase_power_l2", "phase_power_l3")
 
 # Car configuration (subentry data)
 CONF_DEVICE_ID: Final = "device_id"
@@ -76,3 +80,21 @@ CAR_DEFAULTS: Final[dict[str, float | str]] = {
     SET_MIN_SOC: 0.0,
     SET_MAX_SOC: 100.0,
 }
+
+
+# Supply standards. Phase (or leg) voltage, and the voltage a car charges with.
+# North America and others: 120 V per leg, cars charge at 240 V across two legs.
+SPLIT_PHASE_COUNTRIES: Final = frozenset({"US", "CA", "MX", "TW", "PH", "CO", "VE", "PR", "GU"})
+LOW_VOLTAGE_COUNTRIES: Final = {"JP": 100.0}
+EUROPEAN_VOLTAGE: Final = 230.0
+SPLIT_PHASE_LEG_VOLTAGE: Final = 120.0
+
+
+def supply_standard(country: str | None) -> tuple[float, float, int]:
+    """(phase voltage, car voltage, usual house phases) for a country code."""
+    if country in SPLIT_PHASE_COUNTRIES:
+        return SPLIT_PHASE_LEG_VOLTAGE, 2 * SPLIT_PHASE_LEG_VOLTAGE, 2
+    if country in LOW_VOLTAGE_COUNTRIES:
+        v = LOW_VOLTAGE_COUNTRIES[country]
+        return v, 2 * v, 2
+    return EUROPEAN_VOLTAGE, EUROPEAN_VOLTAGE, 3

@@ -386,3 +386,51 @@ def test_offline_battery_is_neither_reserved_nor_discharged() -> None:
     # Same battery online: its 1.5 kW is counted.
     online = SiteState(grid_w=-3000, battery_w=0, battery_soc=19, is_daytime=True)
     assert Controller().decide(T0, online, [], s).available_w == 4500
+
+
+FUSE = Settings(main_fuse_a=25, house_phases=3)
+
+
+def test_fuse_headroom_even_spread() -> None:
+    from custom_components.tesla_sun_charge.control import fuse_headroom
+
+    # Importing 6.9 kW on 3 x 230 V = 10 A per phase; 25 - 2 margin - 10 = 13 A.
+    assert fuse_headroom(SiteState(grid_w=6900), [], FUSE) == pytest.approx(13)
+    # Exporting: the full fuse minus margin.
+    assert fuse_headroom(SiteState(grid_w=-3000), [], FUSE) == pytest.approx(23)
+    # A charging car's own draw is not counted as house load.
+    c = charging(car(), 10)
+    assert fuse_headroom(SiteState(grid_w=6900 + c.power_w), [c], FUSE) == pytest.approx(13)
+    # No fuse set: no limit.
+    assert fuse_headroom(SiteState(grid_w=6900), [], Settings()) is None
+    # Grid unknown: only the fuse itself.
+    assert fuse_headroom(SiteState(grid_w=None), [], FUSE) == pytest.approx(23)
+
+
+def test_fuse_headroom_uses_worst_phase() -> None:
+    from custom_components.tesla_sun_charge.control import fuse_headroom
+
+    # L1 carries 4.6 kW (20 A) while the others export: L1 decides.
+    site = SiteState(grid_w=2000, phase_w=(4600, -1300, -1300))
+    assert fuse_headroom(site, [], FUSE) == pytest.approx(3)
+    # The car charging at 8 A is on that phase: its own current is given back.
+    c = charging(car(phases=1), 8)
+    assert fuse_headroom(site, [c], FUSE) == pytest.approx(11)
+
+
+def test_fuse_caps_and_pauses() -> None:
+    max_car = car(mode=Mode.MAX, max_amps=16)
+    # House import 9.2 kW = 13.3 A per phase: 25 - 2 - 13.3 = 9.7 A left -> 9 A.
+    d = Controller().decide(T0, SiteState(grid_w=9200), [max_car], FUSE).decisions[0]
+    assert (d.action, d.amps, d.fuse_capped) == (Action.CHARGE, 9, True)
+    # 13.8 kW import = 20 A per phase: 3 A left, under the 6 A minimum -> stop.
+    charging_car = charging(car(mode=Mode.MAX, max_amps=16), 6)
+    site = SiteState(grid_w=13800 + charging_car.power_w)
+    d = Controller().decide(T0, site, [charging_car], FUSE).decisions[0]
+    assert (d.action, d.reason) == (Action.STOP, Reason.FUSE_LIMIT)
+
+
+def test_two_phase_and_split_phase_power() -> None:
+    assert car(phases=2).watts_per_amp == pytest.approx(460)
+    # North America: one "phase" at 240 V across two legs.
+    assert car(phases=1, default_voltage=240).watts_per_amp == pytest.approx(240)

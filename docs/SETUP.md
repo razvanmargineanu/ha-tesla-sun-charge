@@ -180,7 +180,8 @@ Then check the limits:
 | Minimum current | 6 A for Teslas. Lower is not accepted by the car. |
 | Maximum current | The lowest of: your Wall Connector's setting, the circuit breaker, the car. 16 A for 11 kW three-phase. |
 | Phases | What the charger uses: 3 for three-phase, 2 for two phases of a three-phase supply, 1 for single-phase **and** for North American 240 V (the car sees 240 V across two legs). |
-| Priority | Only matters with several cars: 1 is served first. |
+| Charger | *The Wall Connector set up in this integration* (live power, knows which car is plugged in) or *Another charger or socket* (the car's own data). Only asked if you set up a charger in step 5. |
+| Priority | Only asked when this car can charge at the same time as another one, i.e. they use different chargers. 1 is served first when the sun isn't enough for both. Cars sharing the one Wall Connector never need it. |
 
 Note the minimum: at 6 A on three phases the car needs about **4.1 kW** of spare power to start
 (about 2.8 kW on two phases, 1.4 kW on single phase at 230 V, 1.4 kW at 240 V in North America).

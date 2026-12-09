@@ -257,12 +257,14 @@ async def test_add_car(hass: HomeAssistant, fleet_car: str) -> None:
     result = await hass.config_entries.subentries.async_configure(result["flow_id"], {CONF_DEVICE_ID: fleet_car})
     assert result["step_id"] == "settings"
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_PRIORITY: 1, CONF_MIN_AMPS: 6, CONF_MAX_AMPS: 16, CONF_PHASES: "3"}
+        result["flow_id"], {"charger": "wall_connector", CONF_MIN_AMPS: 6, CONF_MAX_AMPS: 16, CONF_PHASES: "3"}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     sub = next(iter(entry.subentries.values()))
     assert sub.unique_id == VIN and sub.title == "Test Car"
     assert sub.data[CONF_PHASES] == 3
+    assert sub.data["charger"] == "wall_connector"
+    assert sub.data[CONF_PRIORITY] == 1  # first car: no priority question
 
     # Adding the same car again is refused.
     result = await hass.config_entries.subentries.async_init(
@@ -280,7 +282,7 @@ async def test_add_car_min_above_max(hass: HomeAssistant, fleet_car: str) -> Non
     )
     result = await hass.config_entries.subentries.async_configure(result["flow_id"], {CONF_DEVICE_ID: fleet_car})
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {CONF_PRIORITY: 1, CONF_MIN_AMPS: 20, CONF_MAX_AMPS: 16, CONF_PHASES: "3"}
+        result["flow_id"], {CONF_MIN_AMPS: 20, CONF_MAX_AMPS: 16, CONF_PHASES: "3"}
     )
     assert result["errors"] == {CONF_MIN_AMPS: "min_above_max"}
 
@@ -758,3 +760,34 @@ async def test_settings_check_sensor(hass: HomeAssistant, fleet_car: str) -> Non
     state = hass.states.get(eid(hass, "sensor", "settings_check"))
     assert state.state == "1 to review"
     assert "never applies" in state.attributes["issues"][0]
+
+
+async def test_car_on_other_charger_ignores_wall_connector(hass: HomeAssistant, fleet_car: str) -> None:
+    """Car on a socket: the Wall Connector's VIN (another car) must not mark it unplugged."""
+    set_site(hass, 10000, wc_vin=OTHER_VIN)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data=SITE_DATA,
+        unique_id=DOMAIN,
+        subentries_data=[car_subentry(fleet_car, charger="other")],
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": eid(hass, "select", "mode"), "option": "max"}, blocking=True
+    )
+    await refresh(hass, entry)
+    status = hass.states.get(eid(hass, "sensor", "status"))
+    assert status.state == "max_mode"
+    assert status.attributes["plugged_in"] is True
+
+
+def test_needs_priority() -> None:
+    from custom_components.tesla_sun_charge.const import needs_priority
+
+    assert needs_priority("wall_connector", []) is False  # first car
+    assert needs_priority("wall_connector", ["wall_connector"]) is False  # same Wall Connector
+    assert needs_priority("other", ["wall_connector"]) is True
+    assert needs_priority("wall_connector", ["other"]) is True
+    assert needs_priority("other", ["other"]) is True  # two different sockets

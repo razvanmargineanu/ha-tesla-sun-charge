@@ -146,14 +146,14 @@
           "title": "{car}",
           "description": "Charging limits for {car}.",
           "data": {
-            "priority": "Priority",
+            "charger": "Charger",
             "min_amps": "Minimum current",
             "max_amps": "Maximum current",
             "phases": "Phases",
             "car_battery_capacity": "Usable battery capacity"
           },
           "data_description": {
-            "priority": "1 is served first when several cars charge at the same time.",
+            "charger": "Where this car charges. The Wall Connector set up in this integration gives live power and knows which car is plugged in. Pick the other option for a different wallbox or a socket: then the car’s own data is used.",
             "min_amps": "Lowest current the car charges with (usually 6 A).",
             "max_amps": "Highest current allowed (car, wallbox and wiring limit).",
             "phases": "Phases the charger uses. 1 for single-phase and for North American 240 V (the car sees 240 V across two legs); 2 for two phases of a three-phase supply; 3 for three-phase.",
@@ -164,18 +164,38 @@
           "title": "{car}",
           "description": "Charging limits for {car}.",
           "data": {
-            "priority": "Priority",
+            "charger": "Charger",
             "min_amps": "Minimum current",
             "max_amps": "Maximum current",
             "phases": "Phases",
             "car_battery_capacity": "Usable battery capacity"
           },
           "data_description": {
-            "priority": "1 is served first when several cars charge at the same time.",
+            "charger": "Where this car charges. The Wall Connector set up in this integration gives live power and knows which car is plugged in. Pick the other option for a different wallbox or a socket: then the car’s own data is used.",
             "min_amps": "Lowest current the car charges with (usually 6 A).",
             "max_amps": "Highest current allowed (car, wallbox and wiring limit).",
             "phases": "Phases the charger uses. 1 for single-phase and for North American 240 V (the car sees 240 V across two legs); 2 for two phases of a three-phase supply; 3 for three-phase.",
             "car_battery_capacity": "Optional. Used later for charging targets."
+          }
+        },
+        "priority": {
+          "title": "{car}: priority",
+          "description": "This car can charge at the same time as another car (they use different chargers). When there isn't enough sun for both, the car with priority 1 is served first.",
+          "data": {
+            "priority": "Priority"
+          },
+          "data_description": {
+            "priority": "1 is served first."
+          }
+        },
+        "reconfigure_priority": {
+          "title": "{car}: priority",
+          "description": "This car can charge at the same time as another car (they use different chargers). When there isn't enough sun for both, the car with priority 1 is served first.",
+          "data": {
+            "priority": "Priority"
+          },
+          "data_description": {
+            "priority": "1 is served first."
           }
         }
       },
@@ -333,6 +353,12 @@
         "1": "1 (single-phase, or 240 V split-phase)",
         "2": "2 (two phases of a three-phase supply)",
         "3": "3 (three-phase)"
+      }
+    },
+    "charger": {
+      "options": {
+        "wall_connector": "The Wall Connector set up in this integration",
+        "other": "Another charger or socket (car's own data)"
       }
     }
   }

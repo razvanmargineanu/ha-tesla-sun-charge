@@ -38,6 +38,8 @@ from .car_mapping import (
     vin_from_identifiers,
 )
 from .const import (
+    CHARGER_OTHER,
+    CHARGER_WALL,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_CHARGING_POSITIVE,
     CONF_BATTERY_POWER,
@@ -45,6 +47,7 @@ from .const import (
     CONF_BATTERY_TEMPERATURE,
     CONF_BATTERY_VOLTAGE,
     CONF_CAR_BATTERY_CAPACITY,
+    CONF_CAR_CHARGER,
     CONF_CHARGER_POWER,
     CONF_CHARGER_VIN,
     CONF_DEVICE_ID,
@@ -67,6 +70,8 @@ from .const import (
     DOMAIN,
     MAX_AMPS_LIMIT,
     SUBENTRY_CAR,
+    car_charger,
+    needs_priority,
     supply_standard,
 )
 from .discovery import async_suggest
@@ -310,12 +315,28 @@ class SolarChargerOptionsFlow(OptionsFlow):
         )
 
 
-def _car_schema() -> vol.Schema:
+PRIORITY_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_PRIORITY, default=1): NumberSelector(
+            NumberSelectorConfig(min=1, max=10, step=1, mode=NumberSelectorMode.BOX)
+        )
+    }
+)
+
+
+def _car_schema(site_has_charger: bool) -> vol.Schema:
+    charger = (
+        {
+            vol.Required(CONF_CAR_CHARGER, default=CHARGER_WALL): SelectSelector(
+                SelectSelectorConfig(options=[CHARGER_WALL, CHARGER_OTHER], translation_key=CONF_CAR_CHARGER)
+            )
+        }
+        if site_has_charger
+        else {}
+    )
     return vol.Schema(
         {
-            vol.Required(CONF_PRIORITY, default=1): NumberSelector(
-                NumberSelectorConfig(min=1, max=10, step=1, mode=NumberSelectorMode.BOX)
-            ),
+            **charger,
             vol.Required(CONF_MIN_AMPS, default=DEFAULT_MIN_AMPS): NumberSelector(
                 NumberSelectorConfig(
                     min=1, max=MAX_AMPS_LIMIT, step=1, unit_of_measurement="A", mode=NumberSelectorMode.BOX
@@ -336,9 +357,9 @@ def _car_schema() -> vol.Schema:
     )
 
 
-def _clean_car(user_input: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
+def _clean_car(user_input: dict[str, Any], site_has_charger: bool) -> tuple[dict[str, Any], dict[str, str]]:
     data = {
-        CONF_PRIORITY: int(user_input[CONF_PRIORITY]),
+        CONF_CAR_CHARGER: user_input.get(CONF_CAR_CHARGER, CHARGER_WALL) if site_has_charger else CHARGER_OTHER,
         CONF_MIN_AMPS: int(user_input[CONF_MIN_AMPS]),
         CONF_MAX_AMPS: int(user_input[CONF_MAX_AMPS]),
         CONF_PHASES: int(user_input[CONF_PHASES]),
@@ -356,6 +377,21 @@ class CarSubentryFlow(ConfigSubentryFlow):
 
     def __init__(self) -> None:
         self._car: dict[str, Any] = {}
+        self._data: dict[str, Any] = {}
+
+    def _site_has_charger(self) -> bool:
+        entry = self._get_entry()
+        config = {**entry.data, **entry.options}
+        return bool(config.get(CONF_CHARGER_POWER) or config.get(CONF_CHARGER_VIN))
+
+    def _other_chargers(self, exclude: str | None = None) -> list[str]:
+        entry = self._get_entry()
+        config = {**entry.data, **entry.options}
+        return [
+            car_charger(s.data, config)
+            for s in entry.subentries.values()
+            if s.subentry_type == SUBENTRY_CAR and s.subentry_id != exclude
+        ]
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         errors: dict[str, str] = {}
@@ -400,31 +436,71 @@ class CarSubentryFlow(ConfigSubentryFlow):
     async def async_step_settings(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            data, errors = _clean_car(user_input)
+            data, errors = _clean_car(user_input, self._site_has_charger())
             if not errors:
-                title = self._car.pop("title")
-                return self.async_create_entry(
-                    title=title, data={**self._car, **data}, unique_id=self._car.get(CONF_VIN)
-                )
+                self._data = data
+                if needs_priority(data[CONF_CAR_CHARGER], self._other_chargers()):
+                    return await self.async_step_priority()
+                return self._create_car({CONF_PRIORITY: 1})
         return self.async_show_form(
             step_id="settings",
-            data_schema=_car_schema(),
+            data_schema=_car_schema(self._site_has_charger()),
             errors=errors,
             description_placeholders={"car": self._car.get("title", "")},
+        )
+
+    async def async_step_priority(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        """Only asked when this car can charge at the same time as another one."""
+        if user_input is not None:
+            return self._create_car({CONF_PRIORITY: int(user_input[CONF_PRIORITY])})
+        return self.async_show_form(
+            step_id="priority",
+            data_schema=PRIORITY_SCHEMA,
+            description_placeholders={"car": self._car.get("title", "")},
+        )
+
+    def _create_car(self, extra: dict[str, Any]) -> SubentryFlowResult:
+        title = self._car.pop("title")
+        return self.async_create_entry(
+            title=title, data={**self._car, **self._data, **extra}, unique_id=self._car.get(CONF_VIN)
         )
 
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         subentry = self._get_reconfigure_subentry()
         errors: dict[str, str] = {}
         if user_input is not None:
-            data, errors = _clean_car(user_input)
+            data, errors = _clean_car(user_input, self._site_has_charger())
             if not errors:
                 keep = {k: subentry.data[k] for k in (CONF_DEVICE_ID, CONF_PLATFORM, CONF_VIN) if k in subentry.data}
-                return self.async_update_and_abort(self._get_entry(), subentry, data={**keep, **data})
-        values = {**subentry.data, CONF_PHASES: str(subentry.data.get(CONF_PHASES, DEFAULT_PHASES))}
+                self._data = {**keep, **data}
+                if needs_priority(data[CONF_CAR_CHARGER], self._other_chargers(subentry.subentry_id)):
+                    return await self.async_step_reconfigure_priority()
+                return self.async_update_and_abort(self._get_entry(), subentry, data={**self._data, CONF_PRIORITY: 1})
+        entry = self._get_entry()
+        values = {
+            **subentry.data,
+            CONF_PHASES: str(subentry.data.get(CONF_PHASES, DEFAULT_PHASES)),
+            CONF_CAR_CHARGER: car_charger(subentry.data, {**entry.data, **entry.options}),
+        }
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=self.add_suggested_values_to_schema(_car_schema(), user_input or values),
+            data_schema=self.add_suggested_values_to_schema(
+                _car_schema(self._site_has_charger()), user_input or values
+            ),
             errors=errors,
+            description_placeholders={"car": subentry.title},
+        )
+
+    async def async_step_reconfigure_priority(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        subentry = self._get_reconfigure_subentry()
+        if user_input is not None:
+            return self.async_update_and_abort(
+                self._get_entry(), subentry, data={**self._data, CONF_PRIORITY: int(user_input[CONF_PRIORITY])}
+            )
+        return self.async_show_form(
+            step_id="reconfigure_priority",
+            data_schema=self.add_suggested_values_to_schema(
+                PRIORITY_SCHEMA, {CONF_PRIORITY: subentry.data.get(CONF_PRIORITY, 1)}
+            ),
             description_placeholders={"car": subentry.title},
         )

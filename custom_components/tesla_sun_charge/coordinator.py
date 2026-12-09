@@ -29,6 +29,7 @@ from .car_mapping import (
 )
 from .const import (
     CAR_DEFAULTS,
+    CHARGER_WALL,
     CONF_BATTERY_CHARGING_POSITIVE,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
@@ -74,6 +75,7 @@ from .const import (
     SUBENTRY_CAR,
     SWITCH_COMMAND_INTERVAL,
     UPDATE_INTERVAL,
+    car_charger,
     supply_standard,
 )
 from .control import (
@@ -398,6 +400,12 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         charging = charging_state is not None and charging_state.state in CHARGING_STATES
         plugged_flag = flag(Role.PLUGGED_IN)
         plugged = bool(plugged_flag)
+        sub = self.config_entry.subentries[car.subentry_id].data
+        # A car on another charger or socket only has its own data: the site
+        # charger's VIN and power say nothing about it.
+        if car_charger(sub, self.config) != CHARGER_WALL:
+            charger_vin = None
+            charger_w = None
         # The Wall Connector's VIN tells which car is on it. Another car's VIN
         # means this one isn't plugged in here; this car's VIN means it is,
         # even while the car sleeps and its own sensor is unknown. No VIN
@@ -409,7 +417,6 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
                 plugged = True
 
         cfg_mode = car.settings.get(SET_MODE, "manual")
-        sub = self.config_entry.subentries[car.subentry_id].data
         phases = int(sub.get(CONF_PHASES, DEFAULT_PHASES))
         voltage = num(Role.VOLTAGE, Kind.VOLTAGE)
         _, car_v = self.supply(now)
@@ -417,8 +424,9 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         # Fleet data can be minutes old; the Wall Connector reports every few
         # seconds. When it says this car is on it, trust its power.
         on_charger = charger_vin is not None and car.vin is not None and charger_vin == car.vin
-        if not charger_vin and not self.config.get(CONF_CHARGER_VIN) and len(self.cars) == 1:
-            on_charger = plugged  # one car and no VIN sensor: it must be this one
+        on_wall = car_charger(sub, self.config) == CHARGER_WALL
+        if on_wall and not charger_vin and not self.config.get(CONF_CHARGER_VIN) and self._wall_cars() == 1:
+            on_charger = plugged  # the only car on the Wall Connector and no VIN sensor: it must be this one
         if on_charger:
             at_home = True  # it's on our Wall Connector
         if on_charger and charger_w is not None:
@@ -444,6 +452,11 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
             voltage=voltage,
             default_voltage=car_v,
         )
+
+    def _wall_cars(self) -> int:
+        """Number of cars that use the site's charger."""
+        subs = self.config_entry.subentries
+        return sum(1 for c in self.cars.values() if car_charger(subs[c.subentry_id].data, self.config) == CHARGER_WALL)
 
     def _settings(self) -> Settings:
         s = self.site_settings
@@ -495,9 +508,12 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
 
     def _car_power_w(self, states: list[CarState], now: datetime) -> float:
         measured = self._read(ValueSource(self.config.get(CONF_CHARGER_POWER)), Kind.POWER, now)
-        if measured is not None:
-            return measured
-        return sum(s.power_w for s in states)
+        if measured is None:
+            return sum(s.power_w for s in states)
+        # The Wall Connector measures its own car; cars elsewhere report their own power.
+        subs = self.config_entry.subentries
+        others = sum(s.power_w for s in states if car_charger(subs[s.car_id].data, self.config) != CHARGER_WALL)
+        return measured + others
 
     def _update_energy(
         self, now: datetime, site: SiteState, pv: float | None, states: list[CarState]

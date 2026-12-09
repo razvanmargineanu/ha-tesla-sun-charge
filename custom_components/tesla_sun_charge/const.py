@@ -39,6 +39,9 @@ CONF_DEVICE_ID: Final = "device_id"
 CONF_PLATFORM: Final = "platform"
 CONF_VIN: Final = "vin"
 CONF_PRIORITY: Final = "priority"
+CONF_CAR_CHARGER: Final = "charger"
+CHARGER_WALL: Final = "wall_connector"  # the charger configured on the site (power + VIN sensors)
+CHARGER_OTHER: Final = "other"  # any other charger or socket: the car's own data only
 CONF_MIN_AMPS: Final = "min_amps"
 CONF_MAX_AMPS: Final = "max_amps"
 CONF_PHASES: Final = "phases"
@@ -100,3 +103,18 @@ def supply_standard(country: str | None) -> tuple[float, float, int]:
         v = LOW_VOLTAGE_COUNTRIES[country]
         return v, 2 * v, 2
     return EUROPEAN_VOLTAGE, EUROPEAN_VOLTAGE, 3
+
+
+def car_charger(car_data: dict, site_config: dict) -> str:
+    """Which charger a car uses; older cars default to the site's charger if there is one."""
+    if charger := car_data.get(CONF_CAR_CHARGER):
+        return charger
+    return CHARGER_WALL if site_config.get(CONF_CHARGER_POWER) or site_config.get(CONF_CHARGER_VIN) else CHARGER_OTHER
+
+
+def needs_priority(charger: str, other_chargers: list[str]) -> bool:
+    """Priority only matters when this car can charge at the same time as another one.
+
+    Cars on the one Wall Connector never do: only one can be plugged in.
+    """
+    return any(not (charger == CHARGER_WALL and other == CHARGER_WALL) for other in other_chargers)

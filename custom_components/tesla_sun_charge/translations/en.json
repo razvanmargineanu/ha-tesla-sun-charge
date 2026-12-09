@@ -214,6 +214,9 @@
       "power_buffer": {
         "name": "Power buffer"
       },
+      "grid_top_up_power": {
+        "name": "Grid top-up to reach minimum"
+      },
       "battery_min_soc": {
         "name": "Home battery minimum SoC"
       },
@@ -292,7 +295,8 @@
           "waiting_to_start": "Enough solar, waiting to start",
           "not_enough_solar": "Not enough solar",
           "grid_data_unavailable": "Grid data unavailable",
-          "fuse_limit": "Paused by the main fuse limit"
+          "fuse_limit": "Paused by the main fuse limit",
+          "grid_top_up": "Charging from solar, topped up from grid"
         }
       },
       "reason": {
@@ -310,6 +314,9 @@
       },
       "home_battery_explanation": {
         "name": "Home battery explanation"
+      },
+      "settings_check": {
+        "name": "Settings check"
       }
     }
   },

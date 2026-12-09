@@ -107,6 +107,12 @@ def explain(
             f"Surplus {_surplus(avail)} is a bit under {car.min_amps} A; "
             f"holding the minimum {car.min_amps} A ({kw}) while it covers {needed}."
         )
+    elif r == Reason.GRID_TOP_UP:
+        gap = max(car.min_amps * car.watts_per_amp - (avail or 0), 0)
+        text = (
+            f"Surplus {_surplus(avail)} is under the car's minimum, so charging at {car.min_amps} A ({kw}) "
+            f"and taking about {fmt_power(gap)} from the grid instead of exporting the sun."
+        )
     elif r == Reason.WAITING_TO_STOP:
         text = (
             f"Surplus {_surplus(avail)} is under the {needed} needed. "
@@ -192,3 +198,46 @@ def explain_battery(site: SiteState, settings: Settings, discharge_active: bool)
             f"(daytime, started above {start}%, stops at {minimum})."
         )
     return state, (text + cold_text)[:MAX_LENGTH]
+
+
+# Settings check -----------------------------------------------------------------
+
+LOW_BATTERY_MIN_SOC = 10  # below this, daytime discharge may drain the home battery
+
+
+def settings_issues(
+    settings: Settings,
+    cars: list[tuple[str, CarState]],
+    *,
+    has_battery: bool,
+) -> list[str]:
+    """Settings that contradict each other or do nothing, in plain words."""
+    issues: list[str] = []
+    if has_battery:
+        if settings.battery_reserve_w > 0 and settings.battery_min_soc <= 0:
+            issues.append(
+                f"Home battery charging reserve ({fmt_power(settings.battery_reserve_w)}) never applies: "
+                "Home battery minimum SoC is 0%."
+            )
+        if settings.battery_discharge_to_cars and settings.battery_max_discharge_w <= 0:
+            issues.append("Battery to car during the day is on, but max discharge to cars is 0 W, so it does nothing.")
+        if settings.battery_discharge_to_cars and settings.battery_min_soc < LOW_BATTERY_MIN_SOC:
+            issues.append(
+                f"Battery to car during the day may use the home battery down to {round(settings.battery_min_soc)}%. "
+                "Set Home battery minimum SoC to your inverter's own minimum (often 10 to 20%)."
+            )
+    for name, car in cars:
+        if car.min_soc > car.max_soc:
+            issues.append(f"{name}: Minimum SoC ({_pct(car.min_soc)}) is above Maximum SoC ({_pct(car.max_soc)}).")
+        if car.charge_limit is not None and car.max_soc > car.charge_limit and car.mode == Mode.AUTO:
+            issues.append(
+                f"{name}: Maximum SoC {_pct(car.max_soc)} is above the car's own charge limit "
+                f"{_pct(car.charge_limit)}, so the car stops at {_pct(car.charge_limit)}."
+            )
+        minimum_w = car.min_amps * car.watts_per_amp
+        if settings.grid_top_up_w >= minimum_w:
+            issues.append(
+                f"{name}: Grid top-up ({fmt_power(settings.grid_top_up_w)}) covers the whole minimum "
+                f"({fmt_power(minimum_w)}), so Auto mode charges from the grid even without sun."
+            )
+    return issues

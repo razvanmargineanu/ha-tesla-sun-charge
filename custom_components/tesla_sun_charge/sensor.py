@@ -23,7 +23,7 @@ from .const import SET_CONTROL_ENABLED
 from .control import Action, Reason
 from .coordinator import ENERGY_SOURCES, CarRuntime, Snapshot, SolarChargerCoordinator
 from .entity import CarEntity, SiteEntity
-from .explain import BATTERY_STATES, MAX_LENGTH, explain, explain_battery
+from .explain import BATTERY_STATES, MAX_LENGTH, explain, explain_battery, settings_issues
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -66,6 +66,7 @@ async def async_setup_entry(
             *(SitePowerSensor(coordinator, d) for d in SITE_POWER),
             *(CarEnergySensor(coordinator, src) for src in ENERGY_SOURCES),
             BatteryStatusSensor(coordinator),
+            SettingsCheckSensor(coordinator),
             BatteryReasonSensor(coordinator),
         ]
     )
@@ -151,6 +152,39 @@ class BatteryReasonSensor(SiteEntity, SensorEntity):
     def native_value(self) -> str | None:
         battery = _battery(self.coordinator.data)
         return battery[1] if battery else None
+
+
+class SettingsCheckSensor(SiteEntity, SensorEntity):
+    """Settings that contradict each other or do nothing."""
+
+    _attr_icon = "mdi:clipboard-check-outline"
+
+    def __init__(self, coordinator: SolarChargerCoordinator) -> None:
+        super().__init__(coordinator, "settings_check")
+
+    def _issues(self) -> list[str] | None:
+        data = self.coordinator.data
+        if data is None or data.settings is None:
+            return None
+        cars = [
+            (car.title, data.cars[car.subentry_id].state)
+            for car in self.coordinator.cars.values()
+            if car.subentry_id in data.cars
+        ]
+        has_battery = data.site is not None and data.site.battery_w is not None
+        return settings_issues(data.settings, cars, has_battery=has_battery)
+
+    @property
+    def native_value(self) -> str | None:
+        issues = self._issues()
+        if issues is None:
+            return None
+        return "OK" if not issues else f"{len(issues)} to review"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        issues = self._issues()
+        return None if issues is None else {"issues": issues}
 
 
 class CarEnergySensor(SiteEntity, RestoreSensor):

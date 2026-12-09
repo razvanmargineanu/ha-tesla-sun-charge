@@ -10,7 +10,7 @@ charging current through the Tesla Fleet integration. Everything runs locally in
 Assistant. No cloud service, account or subscription is involved beyond what your existing
 integrations already use.
 
-> **Status: early (v0.6).** Core solar charging works and is covered by tests. Scheduling,
+> **Status: early (v0.7).** Core solar charging works and is covered by tests. Scheduling,
 > forecasts and home battery control are on the [roadmap](docs/PLAN.md). Use at your own risk.
 
 > **Renamed in v0.5.0** from *Tesla Solar Charger* (`tesla_solar_charger`) to avoid confusion with
@@ -102,10 +102,11 @@ configuration editor and replace the example entity ids.
 | Device | Entity | Purpose |
 |---|---|---|
 | Tesla Sun Charge | Control cars (switch) | Master switch; off = dry run |
-| | Power buffer, start/stop delay (numbers) | Tuning |
+| | Power buffer, grid top-up to reach minimum, start/stop delay (numbers) | Tuning |
 | | Home battery minimum SoC, charging reserve, max discharge to cars, use home battery for cars during the day | Battery usage |
 | | Power available for cars, house consumption without cars, car charging power (+ from solar / home battery / grid) | Live power |
 | | Car energy from solar / home battery / grid | Energy counters (kWh) |
+| | Settings check | Lists settings that contradict each other or do nothing |
 | | Home battery status, home battery explanation | Charging / discharging / idle / offline, with a sentence on why and what it means for the cars |
 | *Car* Sun Charge | Charge mode (select) | Off / Manual / Auto / Max |
 | | Minimum SoC, maximum SoC | Auto mode limits |
@@ -120,11 +121,13 @@ Every 30 seconds:
 1. Available power = grid export + what solar-controlled cars already draw + home battery
    charging power − the battery's reserve (below its minimum SoC, and never more than the
    battery is actually taking) − the power buffer.
-2. Cars are served by priority. Current = available power ÷ (voltage × phases), between the
+2. If the surplus is below a car's minimum but within the *grid top-up*, the car charges at its
+   minimum and the grid fills the gap, instead of the sun being exported.
+3. Cars are served by priority. Current = available power ÷ (voltage × phases), between the
    car's minimum and maximum, and never more than the main fuse leaves free (also in Max mode).
-3. A car starts once enough surplus has lasted the start delay, and stops once too little has
+4. A car starts once enough surplus has lasted the start delay, and stops once too little has
    lasted the stop delay. Meanwhile it holds the minimum current.
-4. If grid data is missing or stale, the integration doesn't increase the current and
+5. If grid data is missing or stale, the integration doesn't increase the current and
    eventually stops solar charging. Max mode is not affected.
 
 See [docs/PLAN.md](docs/PLAN.md) for the full design and roadmap.

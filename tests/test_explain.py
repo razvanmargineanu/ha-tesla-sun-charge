@@ -16,7 +16,14 @@ from custom_components.tesla_sun_charge.control import (
     Settings,
     SiteState,
 )
-from custom_components.tesla_sun_charge.explain import MAX_LENGTH, explain, explain_battery, fmt_power, fmt_wait
+from custom_components.tesla_sun_charge.explain import (
+    MAX_LENGTH,
+    explain,
+    explain_battery,
+    fmt_power,
+    fmt_wait,
+    settings_issues,
+)
 
 NOW = datetime(2026, 6, 1, 12, tzinfo=UTC)
 
@@ -166,3 +173,35 @@ def test_explain_battery(site, discharge, state, contains) -> None:
     for part in contains:
         assert part in text
     assert len(text) <= MAX_LENGTH
+
+
+def test_explain_grid_top_up() -> None:
+    d = Decision("a", Action.CHARGE, Reason.GRID_TOP_UP, 6, available_w=2600)
+    text = explain(d, car(charging=True), NOW, control_enabled=True)
+    assert "6 A" in text and "1.5 kW from the grid" in text
+
+
+def test_settings_issues_finds_contradictions() -> None:
+    # The setup that prompted this: battery min 0 % with a reserve and daytime discharge on,
+    # car Max SoC above its own limit, and a top-up as big as the minimum.
+    s = Settings(
+        battery_min_soc=0,
+        battery_reserve_w=500,
+        battery_discharge_to_cars=True,
+        battery_max_discharge_w=1500,
+        grid_top_up_w=4500,
+    )
+    c = car(max_soc=80, charge_limit=70)
+    issues = settings_issues(s, [("Car", c)], has_battery=True)
+    assert len(issues) == 4
+    assert any("reserve" in i and "never applies" in i for i in issues)
+    assert any("down to 0%" in i for i in issues)
+    assert any("stops at 70%" in i for i in issues)
+    assert any("even without sun" in i for i in issues)
+    # Without a home battery the battery settings don't matter.
+    assert len(settings_issues(s, [("Car", c)], has_battery=False)) == 2
+
+
+def test_settings_issues_ok() -> None:
+    s = Settings(battery_min_soc=20, battery_reserve_w=500, grid_top_up_w=1500)
+    assert settings_issues(s, [("Car", car(max_soc=80, charge_limit=90))], has_battery=True) == []

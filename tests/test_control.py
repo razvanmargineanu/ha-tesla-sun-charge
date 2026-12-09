@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime, timedelta
+import math
 
 import pytest
 
@@ -434,3 +435,27 @@ def test_two_phase_and_split_phase_power() -> None:
     assert car(phases=2).watts_per_amp == pytest.approx(460)
     # North America: one "phase" at 240 V across two legs.
     assert car(phases=1, default_voltage=240).watts_per_amp == pytest.approx(240)
+
+
+def test_grid_top_up_starts_and_holds_minimum() -> None:
+    # 3-phase car: minimum 6 A = 4140 W. Surplus 2.6 kW, top-up 2 kW: starts at 6 A.
+    s = Settings(grid_top_up_w=2000, start_delay=timedelta(0), stop_delay=timedelta(minutes=5))
+    ctrl = Controller()
+    d = ctrl.decide(T0, SiteState(grid_w=-2600), [car()], s).decisions[0]
+    assert (d.action, d.reason, d.amps) == (Action.CHARGE, Reason.GRID_TOP_UP, 6)
+    # Surplus 2 kW is more than 2 kW short of the minimum: no start.
+    d = ctrl.decide(T0, SiteState(grid_w=-2000), [car("b")], s).decisions[0]
+    assert (d.action, d.reason) == (Action.NONE, Reason.NOT_ENOUGH_SOLAR)
+    assert d.needed_w == pytest.approx(4140 - 2000)
+    # Charging at 6 A, the house takes more: grid import of 1.5 kW is within the top-up.
+    c = charging(car(), 6)
+    d = ctrl.decide(T0, SiteState(grid_w=1500), [c], s).decisions[0]
+    assert (d.action, d.reason, d.amps) == (Action.CHARGE, Reason.GRID_TOP_UP, 6)
+    # Plenty of sun: follows the surplus exactly, no extra import.
+    d = ctrl.decide(T0, SiteState(grid_w=-3000), [c], s).decisions[0]
+    assert (d.reason, d.amps) == (Reason.SOLAR, math.floor((3000 + c.power_w) / c.watts_per_amp))
+
+
+def test_no_top_up_by_default() -> None:
+    d = Controller().decide(T0, SiteState(grid_w=-2600), [car()], Settings(start_delay=timedelta(0))).decisions[0]
+    assert d.reason == Reason.NOT_ENOUGH_SOLAR

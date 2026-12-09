@@ -320,6 +320,11 @@ views:
     - type: heading
       heading: Control & settings
       icon: mdi:tune
+    - type: markdown
+      grid_options:
+        columns: 12
+      content: '{% set s = ''sensor.tesla_sun_charge_settings_check'' %}{% set issues = state_attr(s, ''issues'') or [] %}{% if issues %}<ha-alert alert-type="warning" title="Settings to review">{% for
+        i in issues %}{{ i }}<br>{% endfor %}</ha-alert>{% else %}<ha-alert alert-type="success">Settings check: no conflicts.</ha-alert>{% endif %}'
     - type: tile
       entity: switch.tesla_sun_charge_control_cars
       name: Control cars (off = dry run)
@@ -331,6 +336,14 @@ views:
     - type: tile
       entity: number.tesla_sun_charge_power_buffer
       name: Power buffer
+      features:
+      - type: numeric-input
+        style: buttons
+      grid_options:
+        columns: 6
+    - type: tile
+      entity: number.tesla_sun_charge_grid_top_up_to_reach_minimum
+      name: Grid top-up
       features:
       - type: numeric-input
         style: buttons
@@ -390,6 +403,7 @@ views:
       content: |-
         <details><summary><ha-icon icon="mdi:information-outline"></ha-icon> What do these do?</summary><ul><li><b>Control cars (off = dry run)</b>: The big on/off. <b>Off</b> = it only <i>says</i> what it would do (look at Why), it doesn't touch the car. <b>On</b> = it actually drives the car. The Charge now / Stop buttons work either way.</li>
         <li><b>Power buffer</b>: A bit of solar it leaves alone on purpose, so when the kettle or oven kicks in you don't instantly pull from the grid. Bigger = safer, but the car charges a little slower.</li>
+        <li><b>Grid top-up</b>: When the sun is almost enough for the car (it needs about 4.1 kW to charge at all), charge anyway and let the grid fill the gap, up to this much. Better than sending the sun to the grid for nothing. 0 = off. E.g. 1,500 W = starts at 2.6 kW of spare sun.</li>
         <li><b>Battery min SoC</b>: The home battery's "don't go below" line. Under it, the house battery gets fed first and the car waits its turn.</li>
         <li><b>Battery charging reserve</b>: When the home battery is under its line, this much sun goes to the home battery, not the car. E.g. 1,000 W = the battery gets up to 1 kW first, but only what it actually takes: a cold or offline battery that charges at 0 W gets nothing held back.</li>
         <li><b>Battery max to car</b>: How hard the home battery may push into the car during the day (only if <i>Battery → car</i> is on). 1,500 W = the battery adds up to 1.5 kW on top of the sun.</li>
@@ -473,6 +487,8 @@ views:
         **Control cars**: the big on/off. Off = it only *says* what it would do, it doesn't touch the car. The buttons work either way.
 
         **Power buffer**: a bit of sun it leaves alone, so the kettle or oven doesn't instantly pull from the grid. Bigger = safer, car charges a bit slower.
+
+        **Grid top-up**: when the sun is almost enough for the car's minimum (about 4.1 kW), charge anyway and let the grid fill the gap, up to this much, instead of exporting the sun. 0 = off.
 
         **Battery min SoC**: the home battery's "don't go below" line. Under it, the home battery gets fed first.
 

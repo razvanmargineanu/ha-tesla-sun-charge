@@ -740,3 +740,21 @@ async def test_main_fuse_caps_max_mode(hass: HomeAssistant, fleet_car: str) -> N
     assert hass.states.get(eid(hass, "sensor", "status")).state == "fuse_limit"
     reason = hass.states.get(eid(hass, "sensor", "reason")).state
     assert "25 A main fuse" in reason
+
+
+async def test_settings_check_sensor(hass: HomeAssistant, fleet_car: str) -> None:
+    set_site(hass, 0)
+    entry = await setup_entry(hass, fleet_car)
+    await refresh(hass, entry)
+    state = hass.states.get(eid(hass, "sensor", "settings_check"))
+    assert state.state == "OK" and state.attributes["issues"] == []
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": eid(hass, "number", "battery_reserve_power"), "value": 500}, blocking=True
+    )
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": eid(hass, "number", "battery_min_soc"), "value": 0}, blocking=True
+    )
+    await refresh(hass, entry)
+    state = hass.states.get(eid(hass, "sensor", "settings_check"))
+    assert state.state == "1 to review"
+    assert "never applies" in state.attributes["issues"][0]

@@ -53,6 +53,7 @@ class Reason(StrEnum):
     MAX_SOC_REACHED = "max_soc_reached"
     SOLAR = "solar"
     HOLDING_MINIMUM = "holding_minimum"
+    GRID_TOP_UP = "grid_top_up"
     WAITING_TO_STOP = "waiting_to_stop"
     WAITING_TO_START = "waiting_to_start"
     NOT_ENOUGH_SOLAR = "not_enough_solar"
@@ -86,6 +87,9 @@ class Settings:
     battery_max_discharge_w: float = 0.0
     start_delay: timedelta = timedelta(minutes=5)
     stop_delay: timedelta = timedelta(minutes=5)
+    # Grid power allowed to fill the gap up to a car's minimum current, so
+    # surplus that is too small for the car isn't exported.
+    grid_top_up_w: float = 0.0
     # The grid connection: the most current per phase the house may draw.
     main_fuse_a: float | None = None
     house_phases: int = 3
@@ -352,8 +356,10 @@ class Controller:
         timers: _Timers,
     ) -> tuple[Decision, float]:
         wpa = car.watts_per_amp
-        on_w = (car.switch_on_amps or car.min_amps) * wpa
-        off_w = (car.switch_off_amps or car.min_amps) * wpa
+        top_up = max(settings.grid_top_up_w, 0.0)
+        # The grid top-up lowers the surplus needed to start or keep the minimum.
+        on_w = max((car.switch_on_amps or car.min_amps) * wpa - top_up, 0.0)
+        off_w = max((car.switch_off_amps or car.min_amps) * wpa - top_up, 0.0)
         min_w = car.min_amps * wpa
 
         if car.charging:
@@ -364,11 +370,12 @@ class Controller:
                     timers.too_little_since = None
                     return Decision(car.car_id, Action.CHARGE, Reason.SOLAR, amps), amps * wpa
                 if avail >= off_w:
-                    # Switch-off current below minimum: keep minimum while
-                    # the surplus still covers the switch-off current.
+                    # Switch-off current below minimum, or the grid top-up
+                    # covers the gap: keep the minimum.
                     timers.too_little_since = None
+                    reason = Reason.GRID_TOP_UP if top_up > 0 else Reason.HOLDING_MINIMUM
                     return (
-                        Decision(car.car_id, Action.CHARGE, Reason.HOLDING_MINIMUM, car.min_amps, needed_w=off_w),
+                        Decision(car.car_id, Action.CHARGE, reason, car.min_amps, needed_w=off_w),
                         min_w,
                     )
             if timers.too_little_since is None:
@@ -387,20 +394,21 @@ class Controller:
         if avail is None:
             timers.enough_since = None
             return Decision(car.car_id, Action.NONE, Reason.GRID_DATA_UNAVAILABLE), 0.0
-        if avail < on_w or avail < min_w:
+        start_w = max(on_w, min_w - top_up)
+        if avail < start_w:
             timers.enough_since = None
-            return Decision(car.car_id, Action.NONE, Reason.NOT_ENOUGH_SOLAR, needed_w=max(on_w, min_w)), 0.0
+            return Decision(car.car_id, Action.NONE, Reason.NOT_ENOUGH_SOLAR, needed_w=start_w), 0.0
         if timers.enough_since is None:
             timers.enough_since = now
         if now - timers.enough_since < settings.start_delay:
             # Reserve the power so lower-priority cars don't take it meanwhile.
             until = timers.enough_since + settings.start_delay
-            decision = Decision(
-                car.car_id, Action.NONE, Reason.WAITING_TO_START, needed_w=max(on_w, min_w), until=until
-            )
+            decision = Decision(car.car_id, Action.NONE, Reason.WAITING_TO_START, needed_w=start_w, until=until)
             return decision, min_w
         timers.enough_since = None
         amps = min(math.floor(avail / wpa), car.max_amps)
+        if amps < car.min_amps:
+            return Decision(car.car_id, Action.CHARGE, Reason.GRID_TOP_UP, car.min_amps, needed_w=start_w), min_w
         return Decision(car.car_id, Action.CHARGE, Reason.SOLAR, amps), amps * wpa
 
 

@@ -58,6 +58,7 @@ SET_BATTERY_DISCHARGE: Final = "battery_discharge_to_cars"
 SET_BATTERY_MAX_DISCHARGE: Final = "battery_max_discharge_power"
 SET_START_DELAY: Final = "start_delay"
 SET_STOP_DELAY: Final = "stop_delay"
+SET_GRID_TOP_UP: Final = "grid_top_up_power"
 
 # Car settings (entities)
 SET_MODE: Final = "mode"
@@ -73,6 +74,7 @@ SITE_DEFAULTS: Final[dict[str, float | bool]] = {
     SET_BATTERY_MAX_DISCHARGE: 0.0,
     SET_START_DELAY: 5.0,
     SET_STOP_DELAY: 5.0,
+    SET_GRID_TOP_UP: 0.0,
 }
 
 CAR_DEFAULTS: Final[dict[str, float | str]] = {

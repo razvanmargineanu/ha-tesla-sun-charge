@@ -219,12 +219,17 @@ On the *Tesla Sun Charge* device:
 |---|---|---|
 | Control cars | Off | The master switch. Off = dry run. |
 | Power buffer | 0 W | Spare power left alone so a kettle doesn't immediately pull from the grid. Larger = less import, slightly slower charging. |
+| Grid top-up to reach minimum | 0 W | When spare sun is too little for the car's minimum (about 4.1 kW on three phases), charge at the minimum anyway and take up to this much from the grid, instead of exporting the sun. Above the minimum it still follows the sun exactly. E.g. 1,500 W starts at 2.6 kW of spare sun. |
 | Start delay | 5 min | How long there must be enough sun before charging starts. |
 | Stop delay | 5 min | How long there may be too little sun before charging stops. The car holds its minimum current meanwhile, importing the difference. |
 | Home battery minimum SoC | 20 % | Below this the home battery gets power first. |
 | Home battery charging reserve | 0 W | Below the minimum SoC, up to this much of what the battery is actually taking stays with it. |
 | Use home battery for cars during the day | Off | Lets the battery add power to the car on almost-sunny-enough days. Starts 10 % above the minimum, stops at it, never at night. |
 | Home battery max discharge to cars | 0 W | How much the battery may add when the above is on. |
+
+The **Settings check** sensor lists settings that contradict each other or do nothing, for
+example a battery reserve with a minimum SoC of 0%, or a car Maximum SoC above the car's own
+charge limit. The example dashboard shows it at the top of the Settings tab.
 
 On each car's *Sun Charge* device:
 

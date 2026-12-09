@@ -21,6 +21,7 @@ from .const import (
     SET_BATTERY_MIN_SOC,
     SET_BATTERY_RESERVE,
     SET_BUFFER,
+    SET_GRID_TOP_UP,
     SET_MAX_SOC,
     SET_MIN_SOC,
     SET_START_DELAY,
@@ -82,7 +83,8 @@ def _minutes(key: str) -> SettingDescription:
 
 
 SITE_NUMBERS = (
-    _power(SET_BUFFER, -5000, 5000, "mdi:transmission-tower"),
+    _power(SET_BUFFER, 0, 5000, "mdi:transmission-tower"),
+    _power(SET_GRID_TOP_UP, 0, 10000, "mdi:transmission-tower-import"),
     _percent(SET_BATTERY_MIN_SOC, float(SITE_DEFAULTS[SET_BATTERY_MIN_SOC]), "mdi:home-battery-outline"),
     _power(SET_BATTERY_RESERVE, 0, 30000, "mdi:battery-arrow-up"),
     _power(SET_BATTERY_MAX_DISCHARGE, 0, 30000, "mdi:battery-arrow-down"),
@@ -120,7 +122,9 @@ class _SettingMixin(RestoreNumber):
         await super().async_added_to_hass()
         value = self.entity_description.default
         if (last := await self.async_get_last_number_data()) and last.native_value is not None:
-            value = last.native_value
+            # Keep restored values inside the current range (the buffer used to allow negatives).
+            d = self.entity_description
+            value = min(max(last.native_value, d.native_min_value), d.native_max_value)
         self._attr_native_value = value
         self._store(value)
 

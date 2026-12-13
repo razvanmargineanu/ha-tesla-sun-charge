@@ -160,7 +160,7 @@
             "max_amps": "Highest current allowed (car, wallbox and wiring limit).",
             "phases": "Phases the charger uses. 1 for single-phase and for North American 240 V (the car sees 240 V across two legs); 2 for two phases of a three-phase supply; 3 for three-phase.",
             "car_battery_capacity": "Optional. Used later for charging targets.",
-            "packwatch_url": "Optional. Base URL of your Packwatch server (e.g. https://packwatch.example.com) to push live solar, home battery and grid splits while charging.",
+            "packwatch_url": "Optional. Base URL of your Packwatch server to push live solar, home battery and grid splits while charging.",
             "packwatch_token": "Optional. Per-car Packwatch webhook token (starts with pw_), generated in Packwatch under Settings → Solar & Home Energy Webhook."
           }
         },
@@ -182,7 +182,7 @@
             "max_amps": "Highest current allowed (car, wallbox and wiring limit).",
             "phases": "Phases the charger uses. 1 for single-phase and for North American 240 V (the car sees 240 V across two legs); 2 for two phases of a three-phase supply; 3 for three-phase.",
             "car_battery_capacity": "Optional. Used later for charging targets.",
-            "packwatch_url": "Optional. Base URL of your Packwatch server (e.g. https://packwatch.example.com) to push live solar, home battery and grid splits while charging. Clear both fields to disable.",
+            "packwatch_url": "Optional. Base URL of your Packwatch server to push live solar, home battery and grid splits while charging. Clear both fields to disable.",
             "packwatch_token": "Optional. Per-car Packwatch webhook token (starts with pw_), generated in Packwatch under Settings → Solar & Home Energy Webhook. Clear both fields to disable."
           }
         },
@@ -213,7 +213,7 @@
         "min_above_max": "Minimum current must not be above maximum current.",
         "packwatch_url_required": "Enter the Packwatch URL as well, or clear both Packwatch fields.",
         "packwatch_token_required": "Enter the Packwatch webhook token as well, or clear both Packwatch fields.",
-        "packwatch_invalid_url": "Enter a valid http:// or https:// Packwatch URL.",
+        "packwatch_invalid_url": "Enter a valid HTTP or HTTPS Packwatch URL.",
         "packwatch_missing_vin": "This car has no VIN, so Packwatch cannot identify it.",
         "packwatch_invalid_auth": "Packwatch rejected the token or VIN (HTTP 401/403). Check the per-car webhook token.",
         "packwatch_cannot_connect": "Could not reach the Packwatch server (network error or timeout).",

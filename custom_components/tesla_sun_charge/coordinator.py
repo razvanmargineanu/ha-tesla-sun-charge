@@ -14,6 +14,7 @@ from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, Home
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -45,6 +46,8 @@ from .const import (
     CONF_MAIN_FUSE,
     CONF_MAX_AMPS,
     CONF_MIN_AMPS,
+    CONF_PACKWATCH_TOKEN,
+    CONF_PACKWATCH_URL,
     CONF_PHASE_POWER,
     CONF_PHASES,
     CONF_PLATFORM,
@@ -92,6 +95,14 @@ from .control import (
     SiteState,
 )
 from .energy import PowerSplit, energy_kwh, split_car_power
+from .packwatch import (
+    PackwatchResult,
+    PackwatchState,
+    async_ping,
+    async_push_energy_source,
+    build_energy_source_payload,
+    normalize_base_url,
+)
 from .sources import Kind, ValueSource, parse_bool, parse_number, resolve
 
 _LOGGER = logging.getLogger(__name__)
@@ -137,6 +148,8 @@ class CarRuntime:
     last_switch_command: datetime | None = None
     last_amps_command: datetime | None = None
     last_error: str | None = None
+    was_charging: bool = False
+    packwatch: PackwatchState = field(default_factory=PackwatchState)
 
 
 @dataclass
@@ -206,12 +219,15 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         mapping = map_entities(platform, entries)
         if not dr.async_get(self.hass).async_get(subentry.data[CONF_DEVICE_ID]):
             _LOGGER.warning("Device for car %s no longer exists", subentry.title)
+        pw_url = normalize_base_url(subentry.data.get(CONF_PACKWATCH_URL))
+        pw_token = (subentry.data.get(CONF_PACKWATCH_TOKEN) or "").strip()
         return CarRuntime(
             subentry_id=subentry.subentry_id,
             title=subentry.title,
             vin=subentry.data.get(CONF_VIN),
             mapping=mapping,
             settings=dict(CAR_DEFAULTS),
+            packwatch=PackwatchState(configured=bool(pw_url and pw_token), url=pw_url),
         )
 
     def set_site_setting(self, key: str, value: Any) -> None:
@@ -280,6 +296,43 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         await self.async_request_refresh()
         if not ok:
             raise HomeAssistantError(f"{car.title}: {car.last_error}")
+
+    async def async_test_packwatch(self, subentry_id: str) -> None:
+        """Test Packwatch connectivity for one car and update its diagnostic status."""
+        car = self.cars[subentry_id]
+        now = dt_util.utcnow()
+        url, token, vin = self._packwatch_config(car, self._charger_vin(now))
+        car.packwatch.configured = bool(url and token)
+        car.packwatch.url = url
+        if not url or not token:
+            car.packwatch.connected = False
+            car.packwatch.last_error = None
+            self.async_update_listeners()
+            raise HomeAssistantError(f"{car.title}: Packwatch is not configured")
+        if not vin:
+            result = PackwatchResult(ok=False, error_code="missing_vin", error_message="Vehicle VIN is missing")
+            car.packwatch.record_failure(now, result, is_push=False)
+            self.async_update_listeners()
+            raise HomeAssistantError(f"{car.title}: {car.packwatch.last_error}")
+
+        result = await async_ping(async_get_clientsession(self.hass), url, vin, token)
+        if result.ok:
+            car.packwatch.record_success(now, result, is_push=False)
+            self.async_update_listeners()
+            return
+        car.packwatch.record_failure(now, result, is_push=False)
+        _LOGGER.warning("%s: Packwatch connection test failed (%s)", car.title, car.packwatch.last_error)
+        self.async_update_listeners()
+        raise HomeAssistantError(f"{car.title}: Packwatch test failed ({car.packwatch.last_error})")
+
+    def _packwatch_config(
+        self, car: CarRuntime, charger_vin: str | None = None
+    ) -> tuple[str | None, str | None, str | None]:
+        sub = self.config_entry.subentries[car.subentry_id].data
+        url = normalize_base_url(sub.get(CONF_PACKWATCH_URL))
+        token = (sub.get(CONF_PACKWATCH_TOKEN) or "").strip() or None
+        vin = car.vin or (charger_vin if car_charger(sub, self.config) == CHARGER_WALL else None)
+        return url, token, vin
 
     @staticmethod
     def _command_entities(car: CarRuntime) -> tuple[str, str]:
@@ -509,7 +562,106 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
             if enabled:
                 command = await self._apply(now, car, state, decision, requested)
             snapshot.cars[state.car_id] = CarSnapshot(state, decision, requested, command)
+
+        for state in states:
+            car = self.cars[state.car_id]
+            await self._push_packwatch(now, car, site, pv, split, states, state, charger_vin)
         return snapshot
+
+    def _build_packwatch_payload(
+        self,
+        now: datetime,
+        site: SiteState,
+        pv: float | None,
+        split: PowerSplit | None,
+        states: list[CarState],
+        state: CarState,
+    ) -> dict[str, int | float]:
+        ts_ms = int(now.timestamp() * 1000)
+        solar_kw: float | None = None
+        home_battery_kw: float | None = None
+        grid_kw: float | None = None
+
+        if split is not None:
+            if not state.charging:
+                share = 0.0
+            else:
+                charging = [s for s in states if s.charging]
+                if len(charging) <= 1:
+                    share = 1.0
+                else:
+                    total_w = sum(max(s.power_w, 0.0) for s in charging)
+                    share = max(state.power_w, 0.0) / total_w if total_w > 0 else 1.0 / len(charging)
+
+            pv_unavailable = bool(self.config.get(CONF_PV_POWER)) and pv is None
+            batt_unavailable = bool(self.config.get(CONF_BATTERY_POWER)) and site.battery_w is None
+            if not pv_unavailable or share == 0.0:
+                solar_kw = split.solar_w * share / 1000.0
+            if not batt_unavailable or share == 0.0:
+                home_battery_kw = split.battery_w * share / 1000.0
+            grid_kw = split.grid_w * share / 1000.0
+
+        return build_energy_source_payload(
+            ts_ms,
+            solar_kw=solar_kw,
+            home_battery_kw=home_battery_kw,
+            grid_kw=grid_kw,
+            solar_kwh_total=self.energy_kwh.get("solar"),
+            home_battery_kwh_total=self.energy_kwh.get("battery"),
+            grid_kwh_total=self.energy_kwh.get("grid"),
+        )
+
+    async def _push_packwatch(
+        self,
+        now: datetime,
+        car: CarRuntime,
+        site: SiteState,
+        pv: float | None,
+        split: PowerSplit | None,
+        states: list[CarState],
+        state: CarState,
+        charger_vin: str | None,
+    ) -> None:
+        """Push energy-source telemetry to Packwatch when charging or on stop transition."""
+        url, token, vin = self._packwatch_config(car, charger_vin)
+        car.packwatch.configured = bool(url and token)
+        car.packwatch.url = url
+
+        final_stop = car.was_charging and not state.charging
+        car.was_charging = state.charging
+        if not state.charging and not final_stop:
+            return
+        if not url or not token or not vin:
+            return
+        if not final_stop and car.packwatch.should_skip_for_backoff(now):
+            return
+        if final_stop and car.packwatch.consecutive_failures >= 3 and car.packwatch.should_skip_for_backoff(now):
+            return
+
+        payload = self._build_packwatch_payload(now, site, pv, split, states, state)
+        try:
+            result = await async_push_energy_source(
+                async_get_clientsession(self.hass),
+                url,
+                vin,
+                token,
+                payload,
+            )
+        except Exception as err:  # Packwatch must never break charging control
+            result = PackwatchResult(
+                ok=False,
+                error_code="cannot_connect",
+                error_message=f"Unexpected error ({type(err).__name__})",
+            )
+
+        if result.ok:
+            car.packwatch.record_success(now, result, is_push=True)
+            return
+
+        if car.packwatch.record_failure(now, result, is_push=True):
+            _LOGGER.warning("%s: Packwatch push failed (%s)", car.title, car.packwatch.last_error)
+        else:
+            _LOGGER.debug("%s: Packwatch push failed (%s)", car.title, car.packwatch.last_error)
 
     def _car_power_w(self, states: list[CarState], now: datetime) -> float:
         measured = self._read(ValueSource(self.config.get(CONF_CHARGER_POWER)), Kind.POWER, now)

@@ -9,9 +9,9 @@ from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.core import HomeAssistant
 
 from . import SolarChargerConfigEntry
-from .const import CONF_VIN
+from .const import CONF_PACKWATCH_TOKEN, CONF_VIN
 
-TO_REDACT = {CONF_VIN, "vin", "car_id"}
+TO_REDACT = {CONF_VIN, CONF_PACKWATCH_TOKEN, "vin", "car_id", "authorization"}
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: SolarChargerConfigEntry) -> dict[str, Any]:
@@ -28,6 +28,16 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: SolarCh
             "state": async_redact_data(asdict(snap.state), TO_REDACT) if snap else None,
             "decision": async_redact_data(asdict(snap.decision), TO_REDACT) if snap else None,
             "requested_amps": snap.requested_amps if snap else None,
+            "packwatch": {
+                "configured": car.packwatch.configured,
+                "url": car.packwatch.url,
+                "status": car.packwatch.status_text(),
+                "last_push": car.packwatch.last_push.isoformat() if car.packwatch.last_push else None,
+                "last_test": car.packwatch.last_test.isoformat() if car.packwatch.last_test else None,
+                "last_http_status": car.packwatch.last_http_status,
+                "last_error": car.packwatch.last_error,
+                "consecutive_failures": car.packwatch.consecutive_failures,
+            },
         }
     return {
         "config": async_redact_data(coordinator.config, TO_REDACT),

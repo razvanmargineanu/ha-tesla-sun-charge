@@ -15,6 +15,7 @@ from homeassistant.config_entries import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     BooleanSelector,
     DeviceSelector,
@@ -26,6 +27,9 @@ from homeassistant.helpers.selector import (
     NumberSelectorMode,
     SelectSelector,
     SelectSelectorConfig,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
 )
 import voluptuous as vol
 
@@ -58,6 +62,8 @@ from .const import (
     CONF_MAIN_FUSE,
     CONF_MAX_AMPS,
     CONF_MIN_AMPS,
+    CONF_PACKWATCH_TOKEN,
+    CONF_PACKWATCH_URL,
     CONF_PHASE_POWER,
     CONF_PHASES,
     CONF_PLATFORM,
@@ -75,6 +81,7 @@ from .const import (
     supply_standard,
 )
 from .discovery import async_suggest
+from .packwatch import async_ping, normalize_base_url
 
 POWER_SENSOR = EntitySelector(EntitySelectorConfig(domain="sensor"))
 ANY_SENSOR = EntitySelector(EntitySelectorConfig(domain="sensor"))
@@ -353,12 +360,14 @@ def _car_schema(site_has_charger: bool) -> vol.Schema:
             vol.Optional(CONF_CAR_BATTERY_CAPACITY): NumberSelector(
                 NumberSelectorConfig(min=0, max=250, step=0.1, unit_of_measurement="kWh", mode=NumberSelectorMode.BOX)
             ),
+            vol.Optional(CONF_PACKWATCH_URL): TextSelector(TextSelectorConfig(type=TextSelectorType.URL)),
+            vol.Optional(CONF_PACKWATCH_TOKEN): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
         }
     )
 
 
 def _clean_car(user_input: dict[str, Any], site_has_charger: bool) -> tuple[dict[str, Any], dict[str, str]]:
-    data = {
+    data: dict[str, Any] = {
         CONF_CAR_CHARGER: user_input.get(CONF_CAR_CHARGER, CHARGER_WALL) if site_has_charger else CHARGER_OTHER,
         CONF_MIN_AMPS: int(user_input[CONF_MIN_AMPS]),
         CONF_MAX_AMPS: int(user_input[CONF_MAX_AMPS]),
@@ -366,10 +375,44 @@ def _clean_car(user_input: dict[str, Any], site_has_charger: bool) -> tuple[dict
     }
     if user_input.get(CONF_CAR_BATTERY_CAPACITY):
         data[CONF_CAR_BATTERY_CAPACITY] = float(user_input[CONF_CAR_BATTERY_CAPACITY])
-    errors = {}
+    errors: dict[str, str] = {}
     if data[CONF_MIN_AMPS] > data[CONF_MAX_AMPS]:
         errors[CONF_MIN_AMPS] = "min_above_max"
+
+    pw_url = (user_input.get(CONF_PACKWATCH_URL) or "").strip()
+    pw_token = (user_input.get(CONF_PACKWATCH_TOKEN) or "").strip()
+    if pw_url and not pw_token:
+        errors[CONF_PACKWATCH_TOKEN] = "packwatch_token_required"
+    elif pw_token and not pw_url:
+        errors[CONF_PACKWATCH_URL] = "packwatch_url_required"
+    elif pw_url and pw_token:
+        normalized = normalize_base_url(pw_url)
+        if normalized is None:
+            errors[CONF_PACKWATCH_URL] = "packwatch_invalid_url"
+        else:
+            data[CONF_PACKWATCH_URL] = normalized
+            data[CONF_PACKWATCH_TOKEN] = pw_token
     return data, errors
+
+
+async def _validate_packwatch(hass: HomeAssistant, data: dict[str, Any], vin: str | None) -> dict[str, str]:
+    """Ping Packwatch when configured so invalid URL/token/VIN is caught on save."""
+    url = data.get(CONF_PACKWATCH_URL)
+    token = data.get(CONF_PACKWATCH_TOKEN)
+    if not url or not token:
+        return {}
+    if not vin:
+        return {CONF_PACKWATCH_URL: "packwatch_missing_vin"}
+    result = await async_ping(async_get_clientsession(hass), url, vin, token)
+    if result.ok:
+        return {}
+    if result.error_code == "invalid_auth":
+        return {CONF_PACKWATCH_TOKEN: "packwatch_invalid_auth"}
+    if result.error_code == "invalid_url":
+        return {CONF_PACKWATCH_URL: "packwatch_invalid_url"}
+    if result.error_code == "cannot_connect":
+        return {CONF_PACKWATCH_URL: "packwatch_cannot_connect"}
+    return {CONF_PACKWATCH_URL: "packwatch_http_error"}
 
 
 class CarSubentryFlow(ConfigSubentryFlow):
@@ -438,13 +481,18 @@ class CarSubentryFlow(ConfigSubentryFlow):
         if user_input is not None:
             data, errors = _clean_car(user_input, self._site_has_charger())
             if not errors:
+                errors = await _validate_packwatch(self.hass, data, self._car.get(CONF_VIN))
+            if not errors:
                 self._data = data
                 if needs_priority(data[CONF_CAR_CHARGER], self._other_chargers()):
                     return await self.async_step_priority()
                 return self._create_car({CONF_PRIORITY: 1})
+        schema = _car_schema(self._site_has_charger())
+        if user_input is not None:
+            schema = self.add_suggested_values_to_schema(schema, user_input)
         return self.async_show_form(
             step_id="settings",
-            data_schema=_car_schema(self._site_has_charger()),
+            data_schema=schema,
             errors=errors,
             description_placeholders={"car": self._car.get("title", "")},
         )
@@ -470,6 +518,8 @@ class CarSubentryFlow(ConfigSubentryFlow):
         errors: dict[str, str] = {}
         if user_input is not None:
             data, errors = _clean_car(user_input, self._site_has_charger())
+            if not errors:
+                errors = await _validate_packwatch(self.hass, data, subentry.data.get(CONF_VIN))
             if not errors:
                 keep = {k: subentry.data[k] for k in (CONF_DEVICE_ID, CONF_PLATFORM, CONF_VIN) if k in subentry.data}
                 self._data = {**keep, **data}

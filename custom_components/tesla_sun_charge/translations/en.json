@@ -150,14 +150,18 @@
             "min_amps": "Minimum current",
             "max_amps": "Maximum current",
             "phases": "Phases",
-            "car_battery_capacity": "Usable battery capacity"
+            "car_battery_capacity": "Usable battery capacity",
+            "packwatch_url": "Packwatch URL",
+            "packwatch_token": "Packwatch webhook token"
           },
           "data_description": {
             "charger": "Where this car charges. The Wall Connector set up in this integration gives live power and knows which car is plugged in. Pick the other option for a different wallbox or a socket: then the car’s own data is used.",
             "min_amps": "Lowest current the car charges with (usually 6 A).",
             "max_amps": "Highest current allowed (car, wallbox and wiring limit).",
             "phases": "Phases the charger uses. 1 for single-phase and for North American 240 V (the car sees 240 V across two legs); 2 for two phases of a three-phase supply; 3 for three-phase.",
-            "car_battery_capacity": "Optional. Used later for charging targets."
+            "car_battery_capacity": "Optional. Used later for charging targets.",
+            "packwatch_url": "Optional. Base URL of your Packwatch server (e.g. https://packwatch.example.com) to push live solar, home battery and grid splits while charging.",
+            "packwatch_token": "Optional. Per-car Packwatch webhook token (starts with pw_), generated in Packwatch under Settings → Solar & Home Energy Webhook."
           }
         },
         "reconfigure": {
@@ -168,14 +172,18 @@
             "min_amps": "Minimum current",
             "max_amps": "Maximum current",
             "phases": "Phases",
-            "car_battery_capacity": "Usable battery capacity"
+            "car_battery_capacity": "Usable battery capacity",
+            "packwatch_url": "Packwatch URL",
+            "packwatch_token": "Packwatch webhook token"
           },
           "data_description": {
             "charger": "Where this car charges. The Wall Connector set up in this integration gives live power and knows which car is plugged in. Pick the other option for a different wallbox or a socket: then the car’s own data is used.",
             "min_amps": "Lowest current the car charges with (usually 6 A).",
             "max_amps": "Highest current allowed (car, wallbox and wiring limit).",
             "phases": "Phases the charger uses. 1 for single-phase and for North American 240 V (the car sees 240 V across two legs); 2 for two phases of a three-phase supply; 3 for three-phase.",
-            "car_battery_capacity": "Optional. Used later for charging targets."
+            "car_battery_capacity": "Optional. Used later for charging targets.",
+            "packwatch_url": "Optional. Base URL of your Packwatch server (e.g. https://packwatch.example.com) to push live solar, home battery and grid splits while charging. Clear both fields to disable.",
+            "packwatch_token": "Optional. Per-car Packwatch webhook token (starts with pw_), generated in Packwatch under Settings → Solar & Home Energy Webhook. Clear both fields to disable."
           }
         },
         "priority": {
@@ -202,7 +210,14 @@
       "error": {
         "unsupported_device": "This device is not a supported car.",
         "missing_entities": "Some required entities of this car are missing or disabled: {missing}",
-        "min_above_max": "Minimum current must not be above maximum current."
+        "min_above_max": "Minimum current must not be above maximum current.",
+        "packwatch_url_required": "Enter the Packwatch URL as well, or clear both Packwatch fields.",
+        "packwatch_token_required": "Enter the Packwatch webhook token as well, or clear both Packwatch fields.",
+        "packwatch_invalid_url": "Enter a valid http:// or https:// Packwatch URL.",
+        "packwatch_missing_vin": "This car has no VIN, so Packwatch cannot identify it.",
+        "packwatch_invalid_auth": "Packwatch rejected the token or VIN (HTTP 401/403). Check the per-car webhook token.",
+        "packwatch_cannot_connect": "Could not reach the Packwatch server (network error or timeout).",
+        "packwatch_http_error": "Packwatch returned an unexpected HTTP status."
       },
       "abort": {
         "already_configured": "This car is already added.",
@@ -217,6 +232,9 @@
       },
       "stop_charging": {
         "name": "Stop charging"
+      },
+      "test_packwatch": {
+        "name": "Test Packwatch connection"
       }
     },
     "select": {
@@ -348,6 +366,9 @@
       },
       "settings_check": {
         "name": "Settings check"
+      },
+      "packwatch_status": {
+        "name": "Packwatch status"
       }
     }
   },

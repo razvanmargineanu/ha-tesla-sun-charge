@@ -1,4 +1,4 @@
-"""Per-car buttons: charge now, stop charging."""
+"""Per-car buttons: charge now, stop charging, test Packwatch connection."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from collections.abc import Callable, Coroutine
 from typing import Any
 
 from homeassistant.components.button import ButtonEntity
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -27,6 +28,14 @@ async def async_setup_entry(
                 CarButton(
                     coordinator, car, "stop_charging", "mdi:stop-circle-outline", coordinator.async_stop_charging
                 ),
+                CarButton(
+                    coordinator,
+                    car,
+                    "test_packwatch",
+                    "mdi:cloud-check-outline",
+                    coordinator.async_test_packwatch,
+                    entity_category=EntityCategory.DIAGNOSTIC,
+                ),
             ],
             config_subentry_id=car.subentry_id,
         )
@@ -42,9 +51,12 @@ class CarButton(CarEntity, ButtonEntity):
         key: str,
         icon: str,
         action: Callable[[str], Coroutine[Any, Any, None]],
+        *,
+        entity_category: EntityCategory | None = None,
     ) -> None:
         super().__init__(coordinator, car, key)
         self._attr_icon = icon
+        self._attr_entity_category = entity_category
         self._action = action
 
     async def async_press(self) -> None:

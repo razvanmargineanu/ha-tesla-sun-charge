@@ -15,7 +15,7 @@ integrations already use.
 More [screenshots with explanations](docs/SCREENSHOTS.md): the dashboard tabs, the device pages
 and every step of the setup wizard.
 
-> **Status: early (v0.9).** Core solar charging works and is covered by tests. Scheduling,
+> **Status: early (v0.10).** Core solar charging works and is covered by tests. Scheduling,
 > forecasts and home battery control are on the [roadmap](docs/PLAN.md). Use at your own risk.
 
 > **Renamed in v0.5.0** from *Tesla Solar Charger* (`tesla_solar_charger`) to avoid confusion with
@@ -46,6 +46,9 @@ and every step of the setup wizard.
   share of the time. The dashboard lists every car with its battery, status and current.
 - **Where the charge came from**: live power and energy counters for car charging from solar,
   home battery and grid, recorded by HA for graphs.
+- **Packwatch telemetry push (optional)**: pushes each charging car's live solar / home battery /
+  grid power (kW) and cumulative energy counters (kWh) to [Packwatch](#packwatch-optional) every
+  30 seconds while charging, plus a final sample when charging stops.
 - **Charge now / Stop charging** buttons for when you need the car full, e.g. before a trip.
 - **Safe by default**: control starts **off** (dry run). You see what it would do before it
   sends anything to the car. Commands are rate-limited.
@@ -105,6 +108,22 @@ Then on the car's *Sun Charge* device:
 flow, temperatures, graphs, settings with explanations). Paste it into a new dashboard's raw
 configuration editor and replace the example entity ids.
 
+### Packwatch (optional)
+
+To record solar, home battery and grid splits in Packwatch for a car:
+
+1. In Packwatch, open **`#/settings` → Solar & Home Energy Webhook**, select your car, and
+   generate a per-car webhook token (`pw_...`).
+2. In Home Assistant, open **Settings → Devices & services → Tesla Sun Charge** and either add
+   the car or choose **Change car settings** on an existing car.
+3. Enter your **Packwatch URL** (e.g. `https://packwatch.example.com`) and **Packwatch webhook
+   token**. Saving immediately verifies the URL, token and car VIN against
+   `GET /api/vehicles/{vin}/energy-source/ping`.
+4. While the car is charging, the integration pushes live `solar_kw`, `home_battery_kw`,
+   `grid_kw` and cumulative `*_kwh_total` readings every 30 seconds (plus one final sample when
+   charging stops). Use **Test Packwatch connection** and **Packwatch status** on the car device
+   to verify connectivity at any time. Clear both fields to disable.
+
 ## Entities
 
 | Device | Entity | Purpose |
@@ -122,6 +141,7 @@ configuration editor and replace the example entity ids.
 | | Status, target current | What it does, in short |
 | | Reason | Why it is or isn't charging, with the numbers, e.g. *Not enough solar: surplus 1.2 kW, needs 4.1 kW to start at 6 A.* |
 | | Charge now, stop charging (buttons) | Start at full current now (switches to Max), or stop now (switches to Manual). Sent even while control is off |
+| | Test Packwatch connection (button), Packwatch status (sensor) | Diagnostic: ping Packwatch and show connection state, last push time and HTTP status |
 
 ## How it decides
 

@@ -46,6 +46,8 @@ CONF_MIN_AMPS: Final = "min_amps"
 CONF_MAX_AMPS: Final = "max_amps"
 CONF_PHASES: Final = "phases"
 CONF_CAR_BATTERY_CAPACITY: Final = "car_battery_capacity"
+CONF_PACKWATCH_URL: Final = "packwatch_url"
+CONF_PACKWATCH_TOKEN: Final = "packwatch_token"  # noqa: S105
 
 DEFAULT_MIN_AMPS: Final = 6
 DEFAULT_MAX_AMPS: Final = 16

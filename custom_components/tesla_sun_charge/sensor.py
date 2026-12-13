@@ -13,7 +13,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import UnitOfElectricCurrent, UnitOfEnergy, UnitOfPower
+from homeassistant.const import EntityCategory, UnitOfElectricCurrent, UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
@@ -76,6 +76,7 @@ async def async_setup_entry(
                 CarStatusSensor(coordinator, car),
                 CarReasonSensor(coordinator, car),
                 CarTargetCurrentSensor(coordinator, car),
+                CarPackwatchStatusSensor(coordinator, car),
             ],
             config_subentry_id=car.subentry_id,
         )
@@ -308,3 +309,31 @@ class CarTargetCurrentSensor(CarEntity, SensorEntity):
         if snap is None:
             return None
         return snap.decision.amps if snap.decision.action == Action.CHARGE else 0
+
+
+class CarPackwatchStatusSensor(CarEntity, SensorEntity):
+    """Diagnostic connection and push status for Packwatch telemetry."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:cloud-upload-outline"
+
+    def __init__(self, coordinator: SolarChargerCoordinator, car: CarRuntime) -> None:
+        super().__init__(coordinator, car, "packwatch_status")
+
+    @property
+    def native_value(self) -> str:
+        return self.car.packwatch.status_text()
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        pw = self.car.packwatch
+        return {
+            "configured": pw.configured,
+            "url": pw.url,
+            "last_push": pw.last_push.isoformat() if pw.last_push else None,
+            "last_test": pw.last_test.isoformat() if pw.last_test else None,
+            "last_http_status": pw.last_http_status,
+            "last_error": pw.last_error,
+            "last_sample_ms": pw.last_sample_ms,
+            "consecutive_failures": pw.consecutive_failures,
+        }

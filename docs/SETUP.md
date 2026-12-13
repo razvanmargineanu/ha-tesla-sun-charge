@@ -12,6 +12,7 @@ Tesla Fleet API (step 2), which needs a domain and a few forms at Tesla.
 - [6. Add your car](#6-add-your-car)
 - [7. Try it in dry run, then switch it on](#7-try-it-in-dry-run-then-switch-it-on)
 - [8. Dashboard](#8-dashboard)
+- [9. Packwatch telemetry push (optional)](#9-packwatch-telemetry-push-optional)
 - [Settings explained](#settings-explained)
 - [Troubleshooting](#troubleshooting)
 
@@ -182,6 +183,7 @@ Then check the limits:
 | Phases | What the charger uses: 3 for three-phase, 2 for two phases of a three-phase supply, 1 for single-phase **and** for North American 240 V (the car sees 240 V across two legs). |
 | Charger | *The Wall Connector set up in this integration* (live power, knows which car is plugged in) or *Another charger or socket* (the car's own data). Only asked if you set up a charger in step 5. |
 | Priority | Only asked when this car can charge at the same time as another one, i.e. they use different chargers. 1 is served first when the sun isn't enough for both. Cars sharing the one Wall Connector never need it. |
+| Packwatch URL / webhook token | Optional. Push live solar, home battery and grid splits to Packwatch while this car charges (see [step 9](#9-packwatch-telemetry-push-optional)). |
 
 Note the minimum: at 6 A on three phases the car needs about **4.1 kW** of spare power to start
 (about 2.8 kW on two phases, 1.4 kW on single phase at 230 V, 1.4 kW at 240 V in North America).
@@ -211,6 +213,29 @@ works.
    ✏️ → ⋮ → **Raw configuration editor**, and paste the file.
 3. Replace the example entity ids (`my_car`, `sensor.inverter_*`) with yours. The comment at
    the top of the file lists them.
+
+## 9. Packwatch telemetry push (optional)
+
+If you use Packwatch to track your Tesla's battery and charging sessions, each car can push its
+live solar, home battery and grid power splits (kW) and cumulative energy totals (kWh) while
+charging:
+
+1. In Packwatch, go to **`#/settings` → Solar & Home Energy Webhook**, select your vehicle, and
+   create a webhook token (starts with `pw_`).
+2. In Home Assistant, open **Settings → Devices & services → Tesla Sun Charge**, open **Change
+   car settings** on your car (or fill the fields during **Add car**), and enter:
+   - **Packwatch URL**: base URL of your Packwatch instance (e.g. `https://packwatch.example.com`;
+     any trailing `/` is stripped automatically).
+   - **Packwatch webhook token**: the `pw_...` token generated for that car.
+3. On save, Home Assistant calls `GET {url}/api/vehicles/{vin}/energy-source/ping` (10 s timeout)
+   to check the URL, token and VIN.
+4. While the car is charging, readings are pushed every 30 seconds to
+   `POST {url}/api/vehicles/{vin}/energy-source`, plus one final sample when charging stops so
+   the final cumulative `*_kwh_total` counters are captured. Packwatch errors never interrupt
+   solar charging control and back off automatically if the server is down.
+5. On the car's *Sun Charge* device, **Test Packwatch connection** runs an on-demand ping and
+   **Packwatch status** shows `Connected` or the last error along with the last push timestamp
+   and HTTP status. Clear both fields in **Change car settings** to turn it off.
 
 ## Settings explained
 

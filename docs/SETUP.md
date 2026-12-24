@@ -184,6 +184,7 @@ Then check the limits:
 | Charger | *The Wall Connector set up in this integration* (live power, knows which car is plugged in) or *Another charger or socket* (the car's own data). Only asked if you set up a charger in step 5. |
 | Priority | Only asked when this car can charge at the same time as another one, i.e. they use different chargers. 1 is served first when the sun isn't enough for both. Cars sharing the one Wall Connector never need it. |
 | Packwatch URL / webhook token | Optional. Push live solar, home battery and grid splits to Packwatch while this car charges (see [step 9](#9-packwatch-telemetry-push-optional)). |
+| Let Packwatch change charging | Optional, off by default. Lets Packwatch (e.g. Trip Planner) switch this car's charge mode or charge limit (see [step 9](#9-packwatch-telemetry-push-optional)). Needs the Packwatch URL and token. |
 
 Note the minimum: at 6 A on three phases the car needs about **4.1 kW** of spare power to start
 (about 2.8 kW on two phases, 1.4 kW on single phase at 230 V, 1.4 kW at 240 V in North America).
@@ -236,6 +237,13 @@ charging:
 5. On the car's *Sun Charge* device, **Test Packwatch connection** runs an on-demand ping and
    **Packwatch status** shows `Connected` or the last error along with the last push timestamp
    and HTTP status. Clear both fields in **Change car settings** to turn it off.
+6. Every 15 seconds a configured car also syncs its charge mode, charge limit and master
+   *Control cars* state to `POST {url}/api/vehicles/{vin}/charge-control/sync` (with
+   `remote_control: false` while **Let Packwatch change charging** is off, so Packwatch knows
+   Sun Charge is active and avoids conflicting schedules). Turn on **Let Packwatch change
+   charging** in **Change car settings** to allow Packwatch (for example Trip Planner) to switch
+   the car to Manual mode or change its charge limit: changes apply within ~15 seconds and
+   unanswered requests expire in Packwatch after two minutes.
 
 ## Settings explained
 

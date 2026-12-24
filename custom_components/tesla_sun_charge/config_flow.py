@@ -62,6 +62,7 @@ from .const import (
     CONF_MAIN_FUSE,
     CONF_MAX_AMPS,
     CONF_MIN_AMPS,
+    CONF_PACKWATCH_CONTROL,
     CONF_PACKWATCH_TOKEN,
     CONF_PACKWATCH_URL,
     CONF_PHASE_POWER,
@@ -362,6 +363,7 @@ def _car_schema(site_has_charger: bool) -> vol.Schema:
             ),
             vol.Optional(CONF_PACKWATCH_URL): TextSelector(TextSelectorConfig(type=TextSelectorType.URL)),
             vol.Optional(CONF_PACKWATCH_TOKEN): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
+            vol.Optional(CONF_PACKWATCH_CONTROL, default=False): BooleanSelector(),
         }
     )
 
@@ -392,6 +394,11 @@ def _clean_car(user_input: dict[str, Any], site_has_charger: bool) -> tuple[dict
         else:
             data[CONF_PACKWATCH_URL] = normalized
             data[CONF_PACKWATCH_TOKEN] = pw_token
+    if user_input.get(CONF_PACKWATCH_CONTROL):
+        if pw_url or pw_token:
+            data[CONF_PACKWATCH_CONTROL] = True
+        else:
+            errors[CONF_PACKWATCH_CONTROL] = "packwatch_control_needs_packwatch"
     return data, errors
 
 

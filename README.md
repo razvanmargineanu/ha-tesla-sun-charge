@@ -15,7 +15,7 @@ integrations already use.
 More [screenshots with explanations](docs/SCREENSHOTS.md): the dashboard tabs, the device pages
 and every step of the setup wizard.
 
-> **Status: early (v0.10).** Core solar charging works and is covered by tests. Scheduling,
+> **Status: early (v0.11).** Core solar charging works and is covered by tests. Scheduling,
 > forecasts and home battery control are on the [roadmap](docs/PLAN.md). Use at your own risk.
 
 > **Renamed in v0.5.0** from *Tesla Solar Charger* (`tesla_solar_charger`) to avoid confusion with
@@ -46,6 +46,9 @@ and every step of the setup wizard.
   share of the time. The dashboard lists every car with its battery, status and current.
 - **Where the charge came from**: live power and energy counters for car charging from solar,
   home battery and grid, recorded by HA for graphs.
+- **Packwatch charge-control handoff (optional)**: reports the car's charge mode, charge limit
+  and control status to Packwatch every 15 seconds, and with your permission per car lets
+  Packwatch (e.g. Trip Planner) switch the car to Manual mode or adjust its charge limit.
 - **Packwatch telemetry push (optional)**: pushes each charging car's live solar / home battery /
   grid power (kW) and cumulative energy counters (kWh) to [Packwatch](#packwatch-optional) every
   30 seconds while charging, plus a final sample when charging stops.
@@ -123,6 +126,13 @@ To record solar, home battery and grid splits in Packwatch for a car:
    `grid_kw` and cumulative `*_kwh_total` readings every 30 seconds (plus one final sample when
    charging stops). Use **Test Packwatch connection** and **Packwatch status** on the car device
    to verify connectivity at any time. Clear both fields to disable.
+5. Optional: turn on **Let Packwatch change charging** in the same form. The integration syncs
+   every 15 seconds with `POST /api/vehicles/{vin}/charge-control/sync` (reporting
+   `remote_control: false` while off so Packwatch knows Sun Charge is linked and avoids
+   conflicting schedules, and `remote_control: true` when on so Packwatch Trip Planner can hand
+   charging to Manual mode or adjust the charge limit within ~15 seconds). Packwatch never
+   connects to Home Assistant; the **Packwatch status** sensor's `control_*` attributes show the
+   last sync and last applied change.
 
 ## Entities
 

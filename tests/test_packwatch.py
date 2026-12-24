@@ -87,6 +87,11 @@ PW_URL = "https://packwatch.example.com"
 PW_TOKEN = "pw_super_secret_test_token_12345"  # noqa: S105
 PING_URL = f"{PW_URL}/api/vehicles/{VIN}/energy-source/ping"
 INGEST_URL = f"{PW_URL}/api/vehicles/{VIN}/energy-source"
+SYNC_URL = f"{PW_URL}/api/vehicles/{VIN}/charge-control/sync"
+
+
+def _ingest_calls(aioclient_mock: AiohttpClientMocker) -> list:
+    return [c for c in aioclient_mock.mock_calls if str(c[1]) == INGEST_URL]
 
 
 # ------------------------------------------------------------------ pure tests
@@ -352,16 +357,17 @@ async def test_push_only_while_charging_plus_final_stop_sample(
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
     aioclient_mock.post(INGEST_URL, status=202, json={"ok": True})
+    aioclient_mock.post(SYNC_URL, status=200, json={"ok": True, "request": None})
     await _setup_with_packwatch(hass, car_device)
 
     # Idle on initial setup -> no POST sent
-    assert len(aioclient_mock.mock_calls) == 0
+    assert len(_ingest_calls(aioclient_mock)) == 0
 
     # Still idle 30 s later -> still no POST
     freezer.tick(timedelta(seconds=30))
     async_fire_time_changed(hass, dt_util.utcnow())
     await hass.async_block_till_done()
-    assert len(aioclient_mock.mock_calls) == 0
+    assert len(_ingest_calls(aioclient_mock)) == 0
 
     # Car starts charging at 5.0 kW: 4.2 kW solar + 0.8 kW home battery discharging, 0 kW grid
     # House load = 0, PV = 4200 W, battery = +800 W (discharging since battery_charging_positive=False), grid = 0 W
@@ -369,15 +375,15 @@ async def test_push_only_while_charging_plus_final_stop_sample(
     set_car(hass, plugged=True, charging=True, soc=50, limit=80, amps_request=7, actual=7)
     await hass.async_block_till_done()
     # Watched charging_state change triggers an immediate refresh
-    assert len(aioclient_mock.mock_calls) == 1
+    assert len(_ingest_calls(aioclient_mock)) == 1
 
     # 30 s later -> periodic push with integrated energy counters
     freezer.tick(timedelta(seconds=30))
     async_fire_time_changed(hass, dt_util.utcnow())
     await hass.async_block_till_done()
 
-    assert len(aioclient_mock.mock_calls) == 2
-    method, url, body, headers = aioclient_mock.mock_calls[-1]
+    assert len(_ingest_calls(aioclient_mock)) == 2
+    method, url, body, headers = _ingest_calls(aioclient_mock)[-1]
     assert method == "POST"
     assert str(url) == INGEST_URL
     assert headers["Authorization"] == f"Bearer {PW_TOKEN}"
@@ -399,8 +405,8 @@ async def test_push_only_while_charging_plus_final_stop_sample(
     set_car(hass, plugged=True, charging=False, soc=51, limit=80, amps_request=7, actual=0)
     await hass.async_block_till_done()
 
-    assert len(aioclient_mock.mock_calls) == 3
-    stop_body = aioclient_mock.mock_calls[-1][2]
+    assert len(_ingest_calls(aioclient_mock)) == 3
+    stop_body = _ingest_calls(aioclient_mock)[-1][2]
     assert stop_body["solar_kw"] == 0.0
     assert stop_body["home_battery_kw"] == 0.0
     assert stop_body["grid_kw"] == 0.0
@@ -411,7 +417,7 @@ async def test_push_only_while_charging_plus_final_stop_sample(
     freezer.tick(timedelta(seconds=30))
     async_fire_time_changed(hass, dt_util.utcnow())
     await hass.async_block_till_done()
-    assert len(aioclient_mock.mock_calls) == 3
+    assert len(_ingest_calls(aioclient_mock)) == 3
 
 
 async def test_push_omits_unavailable_sensors(
@@ -421,6 +427,7 @@ async def test_push_omits_unavailable_sensors(
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
     aioclient_mock.post(INGEST_URL, status=202, json={"ok": True})
+    aioclient_mock.post(SYNC_URL, status=200, json={"ok": True, "request": None})
     await _setup_with_packwatch(hass, car_device)
 
     # Grid sensor unavailable while car is charging -> omit live kW fields, keep ts_ms + kWh totals
@@ -429,8 +436,8 @@ async def test_push_omits_unavailable_sensors(
     set_car(hass, plugged=True, charging=True, soc=50, limit=80, amps_request=6, actual=6)
     await hass.async_block_till_done()
 
-    assert len(aioclient_mock.mock_calls) == 1
-    body = aioclient_mock.mock_calls[0][2]
+    assert len(_ingest_calls(aioclient_mock)) == 1
+    body = _ingest_calls(aioclient_mock)[0][2]
     assert "solar_kw" not in body
     assert "home_battery_kw" not in body
     assert "grid_kw" not in body
@@ -443,8 +450,8 @@ async def test_push_omits_unavailable_sensors(
     async_fire_time_changed(hass, dt_util.utcnow())
     await hass.async_block_till_done()
 
-    assert len(aioclient_mock.mock_calls) == 2
-    body2 = aioclient_mock.mock_calls[1][2]
+    assert len(_ingest_calls(aioclient_mock)) == 2
+    body2 = _ingest_calls(aioclient_mock)[1][2]
     assert "solar_kw" not in body2
     assert body2["grid_kw"] == pytest.approx(4.2, abs=0.01)
     assert body2["home_battery_kw"] == 0.0
@@ -459,6 +466,7 @@ async def test_packwatch_failure_never_blocks_charging_control_or_leaks_token(
 ) -> None:
     # Packwatch times out on every push
     aioclient_mock.post(INGEST_URL, exc=TimeoutError("timed out"))
+    aioclient_mock.post(SYNC_URL, status=200, json={"ok": True, "request": None})
     entry = await _setup_with_packwatch(hass, car_device)
 
     # Enable solar control and set Max mode so control sends commands even while Packwatch fails
@@ -490,13 +498,13 @@ async def test_packwatch_failure_never_blocks_charging_control_or_leaks_token(
     status = hass.states.get("sensor.test_car_sun_charge_packwatch_status")
     assert status.state == "Error: Connection timed out"
     assert status.attributes["consecutive_failures"] == 1
-    assert len(aioclient_mock.mock_calls) == 1
+    assert len(_ingest_calls(aioclient_mock)) == 1
 
     # Next cycle within 30 s backoff window -> skipped (no duplicate HTTP call)
     freezer.tick(timedelta(seconds=15))
     async_fire_time_changed(hass, dt_util.utcnow())
     await hass.async_block_till_done()
-    assert len(aioclient_mock.mock_calls) == 1
+    assert len(_ingest_calls(aioclient_mock)) == 1
 
     # Verify token never appears in logs or diagnostics
     assert PW_TOKEN not in caplog.text

@@ -152,7 +152,8 @@
             "phases": "Phases",
             "car_battery_capacity": "Usable battery capacity",
             "packwatch_url": "Packwatch URL",
-            "packwatch_token": "Packwatch webhook token"
+            "packwatch_token": "Packwatch webhook token",
+            "packwatch_control": "Let Packwatch change charging"
           },
           "data_description": {
             "charger": "Where this car charges. The Wall Connector set up in this integration gives live power and knows which car is plugged in. Pick the other option for a different wallbox or a socket: then the car’s own data is used.",
@@ -161,7 +162,8 @@
             "phases": "Phases the charger uses. 1 for single-phase and for North American 240 V (the car sees 240 V across two legs); 2 for two phases of a three-phase supply; 3 for three-phase.",
             "car_battery_capacity": "Optional. Used later for charging targets.",
             "packwatch_url": "Optional. Base URL of your Packwatch server to push live solar, home battery and grid splits while charging.",
-            "packwatch_token": "Optional. Per-car Packwatch webhook token (starts with pw_), generated in Packwatch under Settings → Solar & Home Energy Webhook."
+            "packwatch_token": "Optional. Per-car Packwatch webhook token (starts with pw_), generated in Packwatch under Settings → Solar & Home Energy Webhook.",
+            "packwatch_control": "Optional. Lets Packwatch (for example Trip Planner) switch this car’s charge mode or charge limit within about 15 seconds. While off, status is still reported as read-only so Packwatch avoids conflicting schedules. Needs the Packwatch URL and token."
           }
         },
         "reconfigure": {
@@ -174,7 +176,8 @@
             "phases": "Phases",
             "car_battery_capacity": "Usable battery capacity",
             "packwatch_url": "Packwatch URL",
-            "packwatch_token": "Packwatch webhook token"
+            "packwatch_token": "Packwatch webhook token",
+            "packwatch_control": "Let Packwatch change charging"
           },
           "data_description": {
             "charger": "Where this car charges. The Wall Connector set up in this integration gives live power and knows which car is plugged in. Pick the other option for a different wallbox or a socket: then the car’s own data is used.",
@@ -183,7 +186,8 @@
             "phases": "Phases the charger uses. 1 for single-phase and for North American 240 V (the car sees 240 V across two legs); 2 for two phases of a three-phase supply; 3 for three-phase.",
             "car_battery_capacity": "Optional. Used later for charging targets.",
             "packwatch_url": "Optional. Base URL of your Packwatch server to push live solar, home battery and grid splits while charging. Clear both fields to disable.",
-            "packwatch_token": "Optional. Per-car Packwatch webhook token (starts with pw_), generated in Packwatch under Settings → Solar & Home Energy Webhook. Clear both fields to disable."
+            "packwatch_token": "Optional. Per-car Packwatch webhook token (starts with pw_), generated in Packwatch under Settings → Solar & Home Energy Webhook. Clear both fields to disable.",
+            "packwatch_control": "Optional. Lets Packwatch (for example Trip Planner) switch this car’s charge mode or charge limit within about 15 seconds. While off, status is still reported as read-only so Packwatch avoids conflicting schedules. Needs the Packwatch URL and token."
           }
         },
         "priority": {
@@ -217,7 +221,8 @@
         "packwatch_missing_vin": "This car has no VIN, so Packwatch cannot identify it.",
         "packwatch_invalid_auth": "Packwatch rejected the token or VIN (HTTP 401/403). Check the per-car webhook token.",
         "packwatch_cannot_connect": "Could not reach the Packwatch server (network error or timeout).",
-        "packwatch_http_error": "Packwatch returned an unexpected HTTP status."
+        "packwatch_http_error": "Packwatch returned an unexpected HTTP status.",
+        "packwatch_control_needs_packwatch": "Enter the Packwatch URL and webhook token first, or turn this off."
       },
       "abort": {
         "already_configured": "This car is already added.",

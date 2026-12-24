@@ -16,7 +16,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.debounce import Debouncer
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import TemperatureConverter
@@ -46,6 +46,7 @@ from .const import (
     CONF_MAIN_FUSE,
     CONF_MAX_AMPS,
     CONF_MIN_AMPS,
+    CONF_PACKWATCH_CONTROL,
     CONF_PACKWATCH_TOKEN,
     CONF_PACKWATCH_URL,
     CONF_PHASE_POWER,
@@ -59,6 +60,7 @@ from .const import (
     DEFAULT_PHASES,
     DOMAIN,
     GRID_MAX_AGE,
+    PACKWATCH_CONTROL_INTERVAL,
     SERVICE_TIMEOUT,
     SET_BATTERY_DISCHARGE,
     SET_BATTERY_MAX_DISCHARGE,
@@ -96,10 +98,14 @@ from .control import (
 )
 from .energy import PowerSplit, energy_kwh, split_car_power
 from .packwatch import (
+    ControlRequest,
+    PackwatchControlState,
     PackwatchResult,
     PackwatchState,
     async_ping,
     async_push_energy_source,
+    async_sync_control,
+    build_control_payload,
     build_energy_source_payload,
     normalize_base_url,
 )
@@ -150,6 +156,7 @@ class CarRuntime:
     last_error: str | None = None
     was_charging: bool = False
     packwatch: PackwatchState = field(default_factory=PackwatchState)
+    packwatch_control: PackwatchControlState = field(default_factory=PackwatchControlState)
 
 
 @dataclass
@@ -197,6 +204,7 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         self.energy_kwh: dict[str, float] = dict.fromkeys(ENERGY_SOURCES, 0.0)
         self._last_cycle: datetime | None = None
         self._held_vin: tuple[str, datetime] | None = None  # last charger VIN and when it was seen
+        self._packwatch_control_lock = asyncio.Lock()
         self.cars: dict[str, CarRuntime] = {}
         for subentry in entry.subentries.values():
             if subentry.subentry_type == SUBENTRY_CAR:
@@ -228,6 +236,9 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
             mapping=mapping,
             settings=dict(CAR_DEFAULTS),
             packwatch=PackwatchState(configured=bool(pw_url and pw_token), url=pw_url),
+            packwatch_control=PackwatchControlState(
+                enabled=bool(pw_url and pw_token and subentry.data.get(CONF_PACKWATCH_CONTROL))
+            ),
         )
 
     def set_site_setting(self, key: str, value: Any) -> None:
@@ -341,6 +352,124 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         if not switch or not amps_entity:
             raise HomeAssistantError(f"{car.title}: charge switch or current entity is missing")
         return switch, amps_entity
+
+    # ------------------------------------------------------------------ Packwatch charge control
+
+    @callback
+    def async_start_packwatch_control(self) -> CALLBACK_TYPE:
+        """Sync charge mode and charge limit with Packwatch for configured cars.
+
+        Runs on its own timer apart from the 30 s control loop so a slow Packwatch
+        or a sleeping car never delays solar charging control. Reports
+        `remote_control: false` when the user has not opted in, so Packwatch still
+        knows Sun Charge is linked and avoids conflicting vehicle schedules.
+        """
+        if not any(car.packwatch.configured for car in self.cars.values()):
+            return lambda: None
+        return async_track_time_interval(self.hass, self.async_sync_packwatch_control, PACKWATCH_CONTROL_INTERVAL)
+
+    async def async_sync_packwatch_control(self, _now: datetime | None = None) -> None:
+        """Report each configured car's mode/limit to Packwatch and apply allowed changes."""
+        if self._packwatch_control_lock.locked():
+            return  # the previous round is still waiting for a car
+        async with self._packwatch_control_lock:
+            for car in list(self.cars.values()):
+                if not car.packwatch.configured:
+                    continue
+                try:
+                    await self._sync_packwatch_control(car)
+                except Exception:  # Packwatch must never break anything here
+                    _LOGGER.debug("%s: Packwatch charge control sync failed", car.title, exc_info=True)
+
+    def _packwatch_control_payload(self, car: CarRuntime, now: datetime) -> dict[str, Any]:
+        mode = car.settings.get(SET_MODE, CAR_DEFAULTS[SET_MODE])
+        return build_control_payload(
+            str(mode) if mode in Mode._value2member_map_ else Mode.MANUAL.value,
+            charge_limit=self._read(ValueSource(car.mapping.get(Role.CHARGE_LIMIT)), Kind.PERCENT, now),
+            remote_control=car.packwatch_control.enabled,
+            control_enabled=bool(self.site_settings.get(SET_CONTROL_ENABLED)),
+            answer=car.packwatch_control.unsent_answer if car.packwatch_control.enabled else None,
+        )
+
+    async def _sync_packwatch_control(self, car: CarRuntime) -> None:
+        ctl = car.packwatch_control
+        now = dt_util.utcnow()
+        url, token, _ = self._packwatch_config(car)
+        # Only the car's own VIN: the charger's VIN is not enough to take commands for a car.
+        if not url or not token or not car.vin or ctl.should_skip_for_backoff(now):
+            return
+        session = async_get_clientsession(self.hass)
+
+        async def exchange() -> ControlRequest | None:
+            sent = ctl.unsent_answer if ctl.enabled else None
+            result, request = await async_sync_control(
+                session, url, car.vin, token, self._packwatch_control_payload(car, dt_util.utcnow())
+            )
+            if not result.ok:
+                if ctl.record_failure(dt_util.utcnow(), result):
+                    _LOGGER.warning("%s: Packwatch charge control sync failed (%s)", car.title, ctl.last_error)
+                self.async_update_listeners()
+                return None
+            ctl.record_success(dt_util.utcnow())
+            if sent is not None and ctl.unsent_answer is sent:
+                ctl.unsent_answer = None
+            self.async_update_listeners()
+            return request
+
+        request = await exchange()
+        if request is None or not ctl.enabled:
+            return
+        if request.id == ctl.last_request_id:
+            # Packwatch missed the answer: send it again on the next round.
+            ctl.unsent_answer = ctl.last_answer
+            return
+        answer = await self._apply_packwatch_request(car, request)
+        ctl.last_request_id = request.id
+        ctl.last_answer = ctl.unsent_answer = answer
+        self.async_update_listeners()
+        await exchange()  # answer right away, with the new mode and limit
+        if request.mode is not None:
+            await self.async_request_refresh()
+
+    async def _apply_packwatch_request(self, car: CarRuntime, request: ControlRequest) -> dict[str, Any]:
+        """Make the change asked for in Packwatch. Like a button press, it is the user's
+        own command, so the charge limit is sent even while automatic control is off."""
+        ctl = car.packwatch_control
+        parts: list[str] = []
+        errors: list[str] = []
+        if request.mode is not None:
+            parts.append(f"mode {request.mode}")
+            if request.mode in Mode._value2member_map_:
+                self.set_car_mode(car.subentry_id, Mode(request.mode))
+            else:
+                errors.append(f"unknown charge mode {request.mode}")
+        if request.charge_limit is not None:
+            parts.append(f"charge limit {round(request.charge_limit)} %")
+            if error := await self._set_charge_limit(car, request.charge_limit):
+                errors.append(error)
+        ctl.last_request = ", ".join(parts) or "nothing"
+        ctl.last_request_at = dt_util.utcnow()
+        if errors:
+            _LOGGER.warning("%s: change from Packwatch (%s) failed: %s", car.title, ctl.last_request, "; ".join(errors))
+        else:
+            _LOGGER.info("%s: change from Packwatch applied: %s", car.title, ctl.last_request)
+        return {"id": request.id, "ok": not errors, "error": "; ".join(errors) or None}
+
+    async def _set_charge_limit(self, car: CarRuntime, percent: float) -> str | None:
+        """Set the car's own charge limit; returns an error text, or None when it is set."""
+        entity = car.mapping.get(Role.CHARGE_LIMIT)
+        state = self._state(entity)
+        if not entity or state is None:
+            return "the car has no charge limit entity"
+        lo = parse_number(str(state.attributes.get("min"))) or 50.0
+        hi = parse_number(str(state.attributes.get("max"))) or 100.0
+        value = round(min(max(percent, lo), hi))
+        current = parse_number(state.state)
+        if current is not None and round(current) == value:
+            return None
+        if await self._call(car, "number", "set_value", {"entity_id": entity, "value": value}):
+            return None
+        return car.last_error or "setting the charge limit failed"
 
     # ------------------------------------------------------------------ reading
 

@@ -17,7 +17,7 @@ jobs:
       - name: Install
         run: |
           uv venv -p 3.14 .venv
-          uv pip install -p .venv "homeassistant==2026.7.3" "pytest-homeassistant-custom-component==0.13.347" ruff
+          uv pip install -p .venv "homeassistant==2026.7.3" "pytest-homeassistant-custom-component==0.13.347" "habluetooth<10" ruff
       - name: Lint
         run: |
           .venv/bin/ruff check custom_components tests

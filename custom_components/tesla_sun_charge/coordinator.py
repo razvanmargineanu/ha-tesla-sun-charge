@@ -16,7 +16,10 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.debounce import Debouncer
-from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_change_event,
+)
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import TemperatureConverter
@@ -61,6 +64,7 @@ from .const import (
     DOMAIN,
     GRID_MAX_AGE,
     PACKWATCH_CONTROL_INTERVAL,
+    PACKWATCH_CONTROL_WAIT,
     SERVICE_TIMEOUT,
     SET_BATTERY_DISCHARGE,
     SET_BATTERY_MAX_DISCHARGE,
@@ -204,7 +208,8 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         self.energy_kwh: dict[str, float] = dict.fromkeys(ENERGY_SOURCES, 0.0)
         self._last_cycle: datetime | None = None
         self._held_vin: tuple[str, datetime] | None = None  # last charger VIN and when it was seen
-        self._packwatch_control_lock = asyncio.Lock()
+        self._packwatch_timers: dict[str, CALLBACK_TYPE] = {}
+        self._packwatch_stopped = True
         self.cars: dict[str, CarRuntime] = {}
         for subentry in entry.subentries.values():
             if subentry.subentry_type == SUBENTRY_CAR:
@@ -357,29 +362,74 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
 
     @callback
     def async_start_packwatch_control(self) -> CALLBACK_TYPE:
-        """Sync charge mode and charge limit with Packwatch for configured cars.
+        """Sync charge mode and charge limit with Packwatch, for the cars that allow it.
 
-        Runs on its own timer apart from the 30 s control loop so a slow Packwatch
-        or a sleeping car never delays solar charging control. Reports
-        `remote_control: false` when the user has not opted in, so Packwatch still
-        knows Sun Charge is linked and avoids conflicting vehicle schedules.
+        Each car runs its own rounds, apart from the control loop: a slow Packwatch or a
+        car that has to wake up for a new charge limit never delays charging control.
+        A round asks Packwatch to hold the answer until a change is asked for there
+        (long-poll, up to PACKWATCH_CONTROL_WAIT), so a change applies within about a
+        second. Rounds start at most every PACKWATCH_CONTROL_INTERVAL, so a Packwatch
+        that answers at once (older versions) is asked every 15 s as before.
+        Returns the unsubscribe.
         """
-        if not any(car.packwatch.configured for car in self.cars.values()):
+        # Cars that do not allow changes still report (read-only, every 15 s).
+        cars = [car for car in self.cars.values() if car.packwatch.configured]
+        if not cars:
             return lambda: None
-        return async_track_time_interval(self.hass, self.async_sync_packwatch_control, PACKWATCH_CONTROL_INTERVAL)
+        self._packwatch_stopped = False
+        for car in cars:
+            self._schedule_packwatch_round(car, PACKWATCH_CONTROL_INTERVAL.total_seconds())
 
-    async def async_sync_packwatch_control(self, _now: datetime | None = None) -> None:
-        """Report each configured car's mode/limit to Packwatch and apply allowed changes."""
-        if self._packwatch_control_lock.locked():
-            return  # the previous round is still waiting for a car
-        async with self._packwatch_control_lock:
-            for car in list(self.cars.values()):
-                if not car.packwatch.configured:
-                    continue
-                try:
-                    await self._sync_packwatch_control(car)
-                except Exception:  # Packwatch must never break anything here
-                    _LOGGER.debug("%s: Packwatch charge control sync failed", car.title, exc_info=True)
+        @callback
+        def stop() -> None:
+            self._packwatch_stopped = True
+            for unsub in self._packwatch_timers.values():
+                unsub()
+            self._packwatch_timers.clear()
+
+        return stop
+
+    @callback
+    def _schedule_packwatch_round(self, car: CarRuntime, delay: float) -> None:
+        if self._packwatch_stopped:
+            return
+        if delay <= 0:
+            self._start_packwatch_round(car)
+            return
+
+        @callback
+        def fire(_now: datetime) -> None:
+            self._packwatch_timers.pop(car.subentry_id, None)
+            self._start_packwatch_round(car)
+
+        self._packwatch_timers[car.subentry_id] = async_call_later(self.hass, delay, fire)
+
+    @callback
+    def _start_packwatch_round(self, car: CarRuntime) -> None:
+        if self._packwatch_stopped:
+            return
+        # Cancelled when the entry unloads.
+        self.config_entry.async_create_background_task(
+            self.hass, self._packwatch_round(car), f"{DOMAIN} Packwatch charge control {car.title}"
+        )
+
+    async def _packwatch_round(self, car: CarRuntime) -> None:
+        started = dt_util.utcnow()
+        applied = False
+        try:
+            wait = PACKWATCH_CONTROL_WAIT if car.packwatch_control.enabled else 0
+            applied = await self._sync_packwatch_control(car, wait=wait)
+        except Exception:  # Packwatch must never break anything here
+            _LOGGER.debug("%s: Packwatch charge control sync failed", car.title, exc_info=True)
+        ctl = car.packwatch_control
+        now = dt_util.utcnow()
+        if ctl.next_retry_after is not None and now < ctl.next_retry_after:
+            delay = (ctl.next_retry_after - now).total_seconds()
+        elif applied:
+            delay = 0.0  # listen again at once: the owner may change something else
+        else:
+            delay = (PACKWATCH_CONTROL_INTERVAL - (now - started)).total_seconds()
+        self._schedule_packwatch_round(car, delay)
 
     def _packwatch_control_payload(self, car: CarRuntime, now: datetime) -> dict[str, Any]:
         mode = car.settings.get(SET_MODE, CAR_DEFAULTS[SET_MODE])
@@ -391,19 +441,21 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
             answer=car.packwatch_control.unsent_answer if car.packwatch_control.enabled else None,
         )
 
-    async def _sync_packwatch_control(self, car: CarRuntime) -> None:
+    async def _sync_packwatch_control(self, car: CarRuntime, wait: int = 0) -> bool:
+        """One exchange with Packwatch, waiting up to `wait` s for a change; True when a
+        new change was applied."""
         ctl = car.packwatch_control
         now = dt_util.utcnow()
         url, token, _ = self._packwatch_config(car)
         # Only the car's own VIN: the charger's VIN is not enough to take commands for a car.
         if not url or not token or not car.vin or ctl.should_skip_for_backoff(now):
-            return
+            return False
         session = async_get_clientsession(self.hass)
 
-        async def exchange() -> ControlRequest | None:
+        async def exchange(wait: int = 0) -> ControlRequest | None:
             sent = ctl.unsent_answer if ctl.enabled else None
             result, request = await async_sync_control(
-                session, url, car.vin, token, self._packwatch_control_payload(car, dt_util.utcnow())
+                session, url, car.vin, token, self._packwatch_control_payload(car, dt_util.utcnow()), wait=wait
             )
             if not result.ok:
                 if ctl.record_failure(dt_util.utcnow(), result):
@@ -416,13 +468,13 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
             self.async_update_listeners()
             return request
 
-        request = await exchange()
+        request = await exchange(wait)
         if request is None or not ctl.enabled:
-            return
+            return False
         if request.id == ctl.last_request_id:
             # Packwatch missed the answer: send it again on the next round.
             ctl.unsent_answer = ctl.last_answer
-            return
+            return False
         answer = await self._apply_packwatch_request(car, request)
         ctl.last_request_id = request.id
         ctl.last_answer = ctl.unsent_answer = answer
@@ -430,6 +482,7 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         await exchange()  # answer right away, with the new mode and limit
         if request.mode is not None:
             await self.async_request_refresh()
+        return True
 
     async def _apply_packwatch_request(self, car: CarRuntime, request: ControlRequest) -> dict[str, Any]:
         """Make the change asked for in Packwatch. Like a button press, it is the user's

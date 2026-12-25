@@ -14,8 +14,10 @@ SWITCH_COMMAND_INTERVAL: Final = timedelta(minutes=1)
 START_RETRY_INTERVAL: Final = timedelta(minutes=5)
 SETTLE_TIME: Final = timedelta(seconds=25)
 SERVICE_TIMEOUT: Final = 60  # seconds; Tesla Fleet may need to wake the car
-# How often a car with Packwatch configured syncs mode/limit and checks for remote changes.
+# How often, at most, a car that allows it reports to Packwatch and asks for changes made there.
 PACKWATCH_CONTROL_INTERVAL: Final = timedelta(seconds=15)
+# How long Packwatch may hold that request until a change is asked for (long-poll; seconds).
+PACKWATCH_CONTROL_WAIT: Final = 25
 
 SUBENTRY_CAR: Final = "car"
 

@@ -165,11 +165,15 @@ async def _setup(hass: HomeAssistant, device_id: str, control: bool = True) -> M
 async def _tick(hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: int = 15) -> None:
     freezer.tick(timedelta(seconds=seconds))
     async_fire_time_changed(hass, dt_util.utcnow())
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
 
 def _sync_bodies(aioclient_mock: AiohttpClientMocker) -> list[dict]:
-    return [body for _method, url, body, _headers in aioclient_mock.mock_calls if str(url) == SYNC_URL]
+    return [body for _method, url, body, _headers in aioclient_mock.mock_calls if str(url).split("?")[0] == SYNC_URL]
+
+
+def _sync_urls(aioclient_mock: AiohttpClientMocker) -> list[str]:
+    return [str(url) for _method, url, _body, _headers in aioclient_mock.mock_calls if str(url).startswith(SYNC_URL)]
 
 
 async def test_read_only_sync_reports_remote_control_false_and_ignores_requests(
@@ -187,6 +191,7 @@ async def test_read_only_sync_reports_remote_control_false_and_ignores_requests(
     assert _sync_bodies(aioclient_mock) == [
         {"mode": "manual", "remote_control": False, "charge_limit": 80, "control_enabled": False}
     ]
+    assert _sync_urls(aioclient_mock) == [SYNC_URL]  # read-only: no waiting
     assert hass.states.get(eid(hass, "select", "mode")).state == "manual"
     assert set_value == []
 
@@ -264,7 +269,7 @@ async def test_trip_planner_handoff_switches_auto_to_manual_and_acks(
     await _tick(hass, freezer)
     assert hass.states.get(eid(hass, "select", "mode")).state == "manual"
     bodies = _sync_bodies(aioclient_mock)
-    assert len(bodies) == 2
+    assert len(bodies) == 3  # report, answer, then straight back to waiting
     assert bodies[0] == {"mode": "auto", "remote_control": True, "charge_limit": 80, "control_enabled": True}
     assert bodies[1] == {
         "mode": "manual",
@@ -289,9 +294,11 @@ async def test_applies_a_change_made_in_packwatch_and_answers(
     # The mode is the integration's own setting; the limit is a command to the car.
     assert hass.states.get(eid(hass, "select", "mode")).state == "max"
     assert [c.data for c in set_value] == [{"entity_id": CAR["limit"], "value": 90}]
-    # Report, then the answer right away with the new mode.
+    # Report (waiting for a change), then the answer right away with the new mode, then
+    # straight back to waiting for the next change.
     bodies = _sync_bodies(aioclient_mock)
-    assert len(bodies) == 2
+    assert len(bodies) == 3
+    assert _sync_urls(aioclient_mock) == [f"{SYNC_URL}?wait=25", SYNC_URL, f"{SYNC_URL}?wait=25"]
     assert "applied" not in bodies[0]
     assert bodies[1]["mode"] == "max"
     assert bodies[1]["applied"] == {"id": 7, "ok": True, "error": None}
@@ -325,7 +332,8 @@ async def test_limit_already_set_sends_no_command_and_unknown_mode_fails(
     await _tick(hass, freezer)
     assert set_value == []
     assert hass.states.get(eid(hass, "select", "mode")).state == "manual"
-    assert _sync_bodies(aioclient_mock)[-1]["applied"] == {"id": 1, "ok": False, "error": "unknown charge mode turbo"}
+    # The answer (the next body waits for the next change again).
+    assert _sync_bodies(aioclient_mock)[1]["applied"] == {"id": 1, "ok": False, "error": "unknown charge mode turbo"}
 
 
 async def test_a_failed_car_command_is_reported(
@@ -341,7 +349,7 @@ async def test_a_failed_car_command_is_reported(
     await _setup(hass, control_car_device)
     hass.services.async_register("number", "set_value", fail)
     await _tick(hass, freezer)
-    answer = _sync_bodies(aioclient_mock)[-1]["applied"]
+    answer = _sync_bodies(aioclient_mock)[1]["applied"]
     assert (answer["id"], answer["ok"]) == (2, False)
     assert "number.set_value failed: vehicle unavailable" in answer["error"]
     assert hass.states.get(eid(hass, "select", "mode")).state == "manual"  # the mode was not asked for

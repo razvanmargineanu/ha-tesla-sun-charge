@@ -130,7 +130,9 @@ To record solar, home battery and grid splits in Packwatch for a car:
    every 15 seconds with `POST /api/vehicles/{vin}/charge-control/sync` (reporting
    `remote_control: false` while off so Packwatch knows Sun Charge is linked and avoids
    conflicting schedules, and `remote_control: true` when on so Packwatch Trip Planner can hand
-   charging to Manual mode or adjust the charge limit within ~15 seconds). Packwatch never
+   charging to Manual mode or adjust the charge limit). With remote control on, the request asks
+   Packwatch to hold the answer until a change is made (`?wait=25`), so a change applies within
+   about a second (within ~15 seconds on a Packwatch that answers at once). Packwatch never
    connects to Home Assistant; the **Packwatch status** sensor's `control_*` attributes show the
    last sync and last applied change.
 

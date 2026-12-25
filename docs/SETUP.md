@@ -242,8 +242,10 @@ charging:
    `remote_control: false` while **Let Packwatch change charging** is off, so Packwatch knows
    Sun Charge is active and avoids conflicting schedules). Turn on **Let Packwatch change
    charging** in **Change car settings** to allow Packwatch (for example Trip Planner) to switch
-   the car to Manual mode or change its charge limit: changes apply within ~15 seconds and
-   unanswered requests expire in Packwatch after two minutes.
+   the car to Manual mode or change its charge limit. The sync then asks Packwatch to hold its
+   answer until a change is made (`?wait=25`, up to 25 seconds, then the next one starts), so a
+   change applies within about a second (an older Packwatch answers at once and is asked every
+   15 seconds). Unanswered requests expire in Packwatch after two minutes.
 
 ## Settings explained
 

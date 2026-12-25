@@ -1,4 +1,4 @@
-"""Optional Packwatch solar/home-battery/grid telemetry push client.
+"""Optional Packwatch client: solar/home-battery/grid telemetry push, and charge control sync.
 
 Never logs or exposes bearer tokens.
 """
@@ -16,7 +16,7 @@ import aiohttp
 
 PACKWATCH_PING_TIMEOUT = 10.0  # seconds (config flow validation & manual test)
 PACKWATCH_PUSH_TIMEOUT = 6.0  # seconds (30 s coordinator loop)
-PACKWATCH_CONTROL_TIMEOUT = 6.0  # seconds (15 s charge-control sync loop)
+PACKWATCH_CONTROL_TIMEOUT = 8.0  # seconds (charge control sync), on top of the wait
 BACKOFF_BASE_SECONDS = 30
 BACKOFF_MAX_SECONDS = 600
 MAX_STATUS_LENGTH = 255
@@ -288,7 +288,7 @@ async def async_push_energy_source(
 
 @dataclass(frozen=True)
 class ControlRequest:
-    """A change requested by Packwatch: a new charge mode and/or charge limit for the car."""
+    """A change made in Packwatch: a new charge mode and/or charge limit for the car."""
 
     id: int
     mode: str | None = None
@@ -329,7 +329,7 @@ class PackwatchControlState:
         self.consecutive_failures += 1
         delay = min(BACKOFF_BASE_SECONDS * (2 ** (self.consecutive_failures - 1)), BACKOFF_MAX_SECONDS)
         if not self.enabled and result.http_status in (404, 405):
-            # Older Packwatch without charge-control support: back off quietly when remote control is off.
+            # Older Packwatch without charge control: back off quietly while remote control is off.
             self.next_retry_after = now + timedelta(seconds=BACKOFF_MAX_SECONDS)
             return False
         self.next_retry_after = now + timedelta(seconds=delay)
@@ -344,7 +344,12 @@ def build_control_payload(
     control_enabled: bool | None = None,
     answer: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build the Packwatch /charge-control/sync JSON payload."""
+    """Build the Packwatch /charge-control/sync JSON payload.
+
+    `remote_control` is false for a car whose owner did not allow changes from
+    Packwatch: its mode is then reported read-only, so Packwatch knows Sun Charge
+    runs it and avoids conflicting schedules.
+    """
     payload: dict[str, Any] = {"mode": mode, "remote_control": bool(remote_control)}
     if charge_limit is not None and math.isfinite(charge_limit) and 0 <= charge_limit <= 100:
         payload["charge_limit"] = round(charge_limit)
@@ -356,7 +361,7 @@ def build_control_payload(
 
 
 def parse_control_request(body: Any) -> ControlRequest | None:
-    """Parse a pending change from a Packwatch sync response; None if empty or malformed."""
+    """The change Packwatch asks for, from a sync response; None when there is none (or it is malformed)."""
     request = body.get("request") if isinstance(body, dict) else None
     if not isinstance(request, dict):
         return None
@@ -381,9 +386,14 @@ async def async_sync_control(
     token: str,
     payload: dict[str, Any],
     *,
+    wait: int = 0,
     request_timeout: float = PACKWATCH_CONTROL_TIMEOUT,
 ) -> tuple[PackwatchResult, ControlRequest | None]:
-    """Report the car's charge mode and limit to Packwatch; returns any pending change."""
+    """Report the car's charge mode and limit to Packwatch; returns the change it asks for, if any.
+
+    With `wait` (seconds) Packwatch holds the answer until a change is asked for there,
+    up to that long (long-poll); a Packwatch without it answers at once.
+    """
     normalized = normalize_base_url(base_url)
     if normalized is None:
         return PackwatchResult(ok=False, error_code="invalid_url", error_message="Invalid Packwatch URL"), None
@@ -391,6 +401,8 @@ async def async_sync_control(
         return PackwatchResult(ok=False, error_code="missing_vin", error_message="Vehicle VIN is missing"), None
 
     url = _endpoint(normalized, vin, "charge-control/sync")
+    if wait > 0:
+        url = f"{url}?wait={int(wait)}"
     headers = {
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json",
@@ -398,7 +410,7 @@ async def async_sync_control(
     }
     try:
         async with (
-            asyncio.timeout(request_timeout),
+            asyncio.timeout(request_timeout + max(wait, 0)),
             session.post(url, headers=headers, json=payload) as resp,
         ):
             status = resp.status

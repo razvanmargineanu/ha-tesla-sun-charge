@@ -46,6 +46,8 @@ and every step of the setup wizard.
   share of the time. The dashboard lists every car with its battery, status and current.
 - **Where the charge came from**: live power and energy counters for car charging from solar,
   home battery and grid, recorded by HA for graphs.
+- **Change mode and charge limit from Packwatch (optional)**: with your permission per car,
+  the charge mode and the car's charge limit can be set from Packwatch's Charging page.
 - **Packwatch telemetry push (optional)**: pushes each charging car's live solar / home battery /
   grid power (kW) and cumulative energy counters (kWh) to [Packwatch](#packwatch-optional) every
   30 seconds while charging, plus a final sample when charging stops.
@@ -123,6 +125,13 @@ To record solar, home battery and grid splits in Packwatch for a car:
    `grid_kw` and cumulative `*_kwh_total` readings every 30 seconds (plus one final sample when
    charging stops). Use **Test Packwatch connection** and **Packwatch status** on the car device
    to verify connectivity at any time. Clear both fields to disable.
+5. Optional: turn on **Let Packwatch change charging** in the same form. The car's charge mode
+   and charge limit then show on Packwatch's Charging page and can be changed there. The
+   integration calls Packwatch every 15 seconds (`POST /api/vehicles/{vin}/charge-control/sync`),
+   so Packwatch needs no access to Home Assistant and a change applies within about 15 seconds.
+   A new mode works like the **Charge mode** select; a new charge limit is sent to the car (also
+   while **Control cars** is off, like the buttons). Needs Packwatch with charge control; the
+   **Packwatch status** sensor's `control_*` attributes show the last sync and the last change.
 
 ## Entities
 

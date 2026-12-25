@@ -14,6 +14,8 @@ SWITCH_COMMAND_INTERVAL: Final = timedelta(minutes=1)
 START_RETRY_INTERVAL: Final = timedelta(minutes=5)
 SETTLE_TIME: Final = timedelta(seconds=25)
 SERVICE_TIMEOUT: Final = 60  # seconds; Tesla Fleet may need to wake the car
+# How often a car that allows it reports to Packwatch and asks for changes made there.
+PACKWATCH_CONTROL_INTERVAL: Final = timedelta(seconds=15)
 
 SUBENTRY_CAR: Final = "car"
 
@@ -48,6 +50,7 @@ CONF_PHASES: Final = "phases"
 CONF_CAR_BATTERY_CAPACITY: Final = "car_battery_capacity"
 CONF_PACKWATCH_URL: Final = "packwatch_url"
 CONF_PACKWATCH_TOKEN: Final = "packwatch_token"  # noqa: S105
+CONF_PACKWATCH_CONTROL: Final = "packwatch_control"
 
 DEFAULT_MIN_AMPS: Final = 6
 DEFAULT_MAX_AMPS: Final = 16

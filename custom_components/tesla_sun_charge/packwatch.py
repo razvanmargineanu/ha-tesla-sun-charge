@@ -1,4 +1,4 @@
-"""Optional Packwatch solar/home-battery/grid telemetry push client.
+"""Optional Packwatch client: solar/home-battery/grid telemetry push, and charge control sync.
 
 Never logs or exposes bearer tokens.
 """
@@ -16,6 +16,7 @@ import aiohttp
 
 PACKWATCH_PING_TIMEOUT = 10.0  # seconds (config flow validation & manual test)
 PACKWATCH_PUSH_TIMEOUT = 6.0  # seconds (30 s coordinator loop)
+PACKWATCH_CONTROL_TIMEOUT = 8.0  # seconds (15 s charge control sync)
 BACKOFF_BASE_SECONDS = 30
 BACKOFF_MAX_SECONDS = 600
 MAX_STATUS_LENGTH = 255
@@ -280,3 +281,150 @@ async def async_push_energy_source(
             error_code="cannot_connect",
             error_message=f"Connection error ({type(err).__name__})",
         )
+
+
+# ------------------------------------------------------------------ charge control sync
+
+
+@dataclass(frozen=True)
+class ControlRequest:
+    """A change made in Packwatch: a new charge mode and/or charge limit for the car."""
+
+    id: int
+    mode: str | None = None
+    charge_limit: float | None = None
+
+
+@dataclass
+class PackwatchControlState:
+    """Per-car state of the charge control sync."""
+
+    enabled: bool = False
+    connected: bool = False
+    last_sync: datetime | None = None
+    last_error: str | None = None
+    consecutive_failures: int = 0
+    next_retry_after: datetime | None = None
+    # The answer to the last request, kept until Packwatch has received it.
+    unsent_answer: dict[str, Any] | None = None
+    last_request_id: int | None = None
+    last_answer: dict[str, Any] | None = None
+    last_request: str | None = None
+    last_request_at: datetime | None = None
+
+    def should_skip_for_backoff(self, now: datetime) -> bool:
+        return self.next_retry_after is not None and now < self.next_retry_after
+
+    def record_success(self, now: datetime) -> None:
+        self.connected = True
+        self.last_sync = now
+        self.last_error = None
+        self.consecutive_failures = 0
+        self.next_retry_after = None
+
+    def record_failure(self, now: datetime, result: PackwatchResult) -> bool:
+        """Record a failed sync; return True when a warning should be logged (rate-limited)."""
+        self.connected = False
+        self.last_error = result.error_message or "Request failed"
+        self.consecutive_failures += 1
+        delay = min(BACKOFF_BASE_SECONDS * (2 ** (self.consecutive_failures - 1)), BACKOFF_MAX_SECONDS)
+        self.next_retry_after = now + timedelta(seconds=delay)
+        return self.consecutive_failures == 1 or self.consecutive_failures % 5 == 0
+
+
+def build_control_payload(
+    mode: str,
+    *,
+    charge_limit: float | None = None,
+    control_enabled: bool | None = None,
+    answer: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build the Packwatch /charge-control/sync JSON payload.
+
+    Sent only for cars whose owner allowed changes from Packwatch, so
+    `remote_control` is always true.
+    """
+    payload: dict[str, Any] = {"mode": mode, "remote_control": True}
+    if charge_limit is not None and math.isfinite(charge_limit) and 0 <= charge_limit <= 100:
+        payload["charge_limit"] = round(charge_limit)
+    if control_enabled is not None:
+        payload["control_enabled"] = bool(control_enabled)
+    if answer is not None:
+        payload["applied"] = answer
+    return payload
+
+
+def parse_control_request(body: Any) -> ControlRequest | None:
+    """The change Packwatch asks for, from a sync response; None when there is none (or it is malformed)."""
+    request = body.get("request") if isinstance(body, dict) else None
+    if not isinstance(request, dict):
+        return None
+    request_id = request.get("id")
+    if isinstance(request_id, bool) or not isinstance(request_id, int):
+        return None
+    mode = request.get("mode")
+    limit = request.get("charge_limit")
+    if isinstance(limit, bool) or not isinstance(limit, int | float) or not math.isfinite(limit):
+        limit = None
+    return ControlRequest(
+        id=request_id,
+        mode=mode if isinstance(mode, str) and mode else None,
+        charge_limit=float(limit) if limit is not None else None,
+    )
+
+
+async def async_sync_control(
+    session: aiohttp.ClientSession,
+    base_url: str,
+    vin: str,
+    token: str,
+    payload: dict[str, Any],
+    *,
+    request_timeout: float = PACKWATCH_CONTROL_TIMEOUT,
+) -> tuple[PackwatchResult, ControlRequest | None]:
+    """Report the car's charge mode and limit to Packwatch; returns the change it asks for, if any."""
+    normalized = normalize_base_url(base_url)
+    if normalized is None:
+        return PackwatchResult(ok=False, error_code="invalid_url", error_message="Invalid Packwatch URL"), None
+    if not vin:
+        return PackwatchResult(ok=False, error_code="missing_vin", error_message="Vehicle VIN is missing"), None
+
+    url = _endpoint(normalized, vin, "charge-control/sync")
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    try:
+        async with (
+            asyncio.timeout(request_timeout),
+            session.post(url, headers=headers, json=payload) as resp,
+        ):
+            status = resp.status
+            if status == 200:
+                try:
+                    body = await resp.json(content_type=None)
+                except ValueError, aiohttp.ContentTypeError:
+                    body = None
+                return PackwatchResult(ok=True, http_status=status), parse_control_request(body)
+            if status in (401, 403):
+                message = f"Unauthorized (HTTP {status}): invalid token or VIN"
+                return PackwatchResult(
+                    ok=False, http_status=status, error_code="invalid_auth", error_message=message
+                ), None
+            if status in (404, 405):
+                message = f"This Packwatch version has no charge control (HTTP {status})"
+                return PackwatchResult(
+                    ok=False, http_status=status, error_code="http_error", error_message=message
+                ), None
+            return PackwatchResult(
+                ok=False, http_status=status, error_code="http_error", error_message=f"HTTP {status}"
+            ), None
+    except TimeoutError:
+        return PackwatchResult(ok=False, error_code="cannot_connect", error_message="Connection timed out"), None
+    except (aiohttp.ClientError, OSError) as err:
+        return PackwatchResult(
+            ok=False,
+            error_code="cannot_connect",
+            error_message=f"Connection error ({type(err).__name__})",
+        ), None

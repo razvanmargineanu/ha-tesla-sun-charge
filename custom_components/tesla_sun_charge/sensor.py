@@ -327,6 +327,7 @@ class CarPackwatchStatusSensor(CarEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         pw = self.car.packwatch
+        ctl = self.car.packwatch_control
         return {
             "configured": pw.configured,
             "url": pw.url,
@@ -336,4 +337,10 @@ class CarPackwatchStatusSensor(CarEntity, SensorEntity):
             "last_error": pw.last_error,
             "last_sample_ms": pw.last_sample_ms,
             "consecutive_failures": pw.consecutive_failures,
+            "control": ctl.enabled,
+            "control_connected": ctl.connected,
+            "control_last_sync": ctl.last_sync.isoformat() if ctl.last_sync else None,
+            "control_last_error": ctl.last_error,
+            "control_last_request": ctl.last_request,
+            "control_last_request_at": ctl.last_request_at.isoformat() if ctl.last_request_at else None,
         }

@@ -37,6 +37,16 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: SolarCh
                 "last_http_status": car.packwatch.last_http_status,
                 "last_error": car.packwatch.last_error,
                 "consecutive_failures": car.packwatch.consecutive_failures,
+                "control": {
+                    "enabled": car.packwatch_control.enabled,
+                    "connected": car.packwatch_control.connected,
+                    "last_sync": car.packwatch_control.last_sync.isoformat()
+                    if car.packwatch_control.last_sync
+                    else None,
+                    "last_error": car.packwatch_control.last_error,
+                    "last_request": car.packwatch_control.last_request,
+                    "consecutive_failures": car.packwatch_control.consecutive_failures,
+                },
             },
         }
     return {

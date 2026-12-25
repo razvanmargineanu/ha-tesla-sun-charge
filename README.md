@@ -127,8 +127,10 @@ To record solar, home battery and grid splits in Packwatch for a car:
    to verify connectivity at any time. Clear both fields to disable.
 5. Optional: turn on **Let Packwatch change charging** in the same form. The car's charge mode
    and charge limit then show on Packwatch's Charging page and can be changed there. The
-   integration calls Packwatch every 15 seconds (`POST /api/vehicles/{vin}/charge-control/sync`),
-   so Packwatch needs no access to Home Assistant and a change applies within about 15 seconds.
+   integration keeps a request open to Packwatch (`POST /api/vehicles/{vin}/charge-control/sync?wait=25`)
+   that Packwatch answers as soon as you change something, so Packwatch needs no access to Home
+   Assistant and a change applies within about a second (within 15 seconds with a Packwatch
+   version that answers at once).
    A new mode works like the **Charge mode** select; a new charge limit is sent to the car (also
    while **Control cars** is off, like the buttons). Needs Packwatch with charge control; the
    **Packwatch status** sensor's `control_*` attributes show the last sync and the last change.

@@ -238,9 +238,11 @@ charging:
    **Packwatch status** shows `Connected` or the last error along with the last push timestamp
    and HTTP status. Clear both fields in **Change car settings** to turn it off.
 6. To change the charge mode and the car's charge limit from Packwatch, turn on **Let Packwatch
-   change charging** in **Change car settings**. Every 15 seconds the integration then reports
-   the mode and limit to `POST {url}/api/vehicles/{vin}/charge-control/sync` and applies a change
-   made on Packwatch's Charging page: a new mode like the **Charge mode** select, a new charge
+   change charging** in **Change car settings**. The integration then reports the mode and limit
+   to `POST {url}/api/vehicles/{vin}/charge-control/sync?wait=25`; Packwatch holds that request
+   until a change is made on its Charging page (up to 25 seconds, then the next one starts), so
+   the change applies within about a second (an older Packwatch answers at once and is asked
+   every 15 seconds). The integration applies it: a new mode like the **Charge mode** select, a new charge
    limit as a command to the car (also while **Control cars** is off). Packwatch never connects
    to Home Assistant, and a change that is not picked up within two minutes is dropped there, so
    nothing old is applied after an outage. While it is off, nothing about the mode is sent.

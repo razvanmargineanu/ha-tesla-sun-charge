@@ -372,7 +372,8 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         that answers at once (older versions) is asked every 15 s as before.
         Returns the unsubscribe.
         """
-        cars = [car for car in self.cars.values() if car.packwatch_control.enabled]
+        # Cars that do not allow changes still report (read-only, every 15 s).
+        cars = [car for car in self.cars.values() if car.packwatch.configured]
         if not cars:
             return lambda: None
         self._packwatch_stopped = False
@@ -416,7 +417,8 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         started = dt_util.utcnow()
         applied = False
         try:
-            applied = await self._sync_packwatch_control(car, wait=PACKWATCH_CONTROL_WAIT)
+            wait = PACKWATCH_CONTROL_WAIT if car.packwatch_control.enabled else 0
+            applied = await self._sync_packwatch_control(car, wait=wait)
         except Exception:  # Packwatch must never break anything here
             _LOGGER.debug("%s: Packwatch charge control sync failed", car.title, exc_info=True)
         ctl = car.packwatch_control
@@ -434,8 +436,9 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         return build_control_payload(
             str(mode) if mode in Mode._value2member_map_ else Mode.MANUAL.value,
             charge_limit=self._read(ValueSource(car.mapping.get(Role.CHARGE_LIMIT)), Kind.PERCENT, now),
+            remote_control=car.packwatch_control.enabled,
             control_enabled=bool(self.site_settings.get(SET_CONTROL_ENABLED)),
-            answer=car.packwatch_control.unsent_answer,
+            answer=car.packwatch_control.unsent_answer if car.packwatch_control.enabled else None,
         )
 
     async def _sync_packwatch_control(self, car: CarRuntime, wait: int = 0) -> bool:
@@ -450,21 +453,23 @@ class SolarChargerCoordinator(DataUpdateCoordinator[Snapshot]):
         session = async_get_clientsession(self.hass)
 
         async def exchange(wait: int = 0) -> ControlRequest | None:
-            sent = ctl.unsent_answer
+            sent = ctl.unsent_answer if ctl.enabled else None
             result, request = await async_sync_control(
                 session, url, car.vin, token, self._packwatch_control_payload(car, dt_util.utcnow()), wait=wait
             )
             if not result.ok:
                 if ctl.record_failure(dt_util.utcnow(), result):
                     _LOGGER.warning("%s: Packwatch charge control sync failed (%s)", car.title, ctl.last_error)
+                self.async_update_listeners()
                 return None
             ctl.record_success(dt_util.utcnow())
             if sent is not None and ctl.unsent_answer is sent:
                 ctl.unsent_answer = None
+            self.async_update_listeners()
             return request
 
         request = await exchange(wait)
-        if request is None:
+        if request is None or not ctl.enabled:
             return False
         if request.id == ctl.last_request_id:
             # Packwatch missed the answer: send it again on the next round.

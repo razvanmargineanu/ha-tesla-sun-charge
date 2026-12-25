@@ -144,18 +144,41 @@ def _sync_urls(aioclient_mock: AiohttpClientMocker) -> list[str]:
     return [str(url) for _method, url, _body, _headers in aioclient_mock.mock_calls if str(url).startswith(SYNC_URL)]
 
 
-async def test_no_sync_unless_the_car_allows_it(
+async def test_read_only_report_unless_the_car_allows_changes(
     hass: HomeAssistant,
     car_device: str,  # noqa: F811
     freezer: FrozenDateTimeFactory,
     aioclient_mock: AiohttpClientMocker,
 ) -> None:
+    # Even if Packwatch hands out a change, a car that does not allow it never applies it.
+    aioclient_mock.post(SYNC_URL, status=200, json=with_request(id=3, mode="max", charge_limit=90))
     await _setup(hass, car_device, control=False)
+    set_value = async_mock_service(hass, "number", "set_value")
     await _tick(hass, freezer)
     await _tick(hass, freezer)
-    assert aioclient_mock.mock_calls == []
+    bodies = _sync_bodies(aioclient_mock)
+    assert len(bodies) == 2  # every 15 s, no waiting
+    assert all(b["remote_control"] is False and "applied" not in b for b in bodies)
+    assert _sync_urls(aioclient_mock) == [SYNC_URL, SYNC_URL]
+    assert set_value == []
+    assert hass.states.get(eid(hass, "select", "mode")).state == "manual"
     status = hass.states.get("sensor.test_car_sun_charge_packwatch_status")
     assert status.attributes["control"] is False
+
+
+async def test_read_only_report_backs_off_quietly_on_an_older_packwatch(
+    hass: HomeAssistant,
+    car_device: str,  # noqa: F811
+    freezer: FrozenDateTimeFactory,
+    aioclient_mock: AiohttpClientMocker,
+) -> None:
+    aioclient_mock.post(SYNC_URL, status=404)
+    await _setup(hass, car_device, control=False)
+    await _tick(hass, freezer)
+    await _tick(hass, freezer, 300)
+    assert len(_sync_bodies(aioclient_mock)) == 1  # next try only after 10 minutes
+    await _tick(hass, freezer, 300)
+    assert len(_sync_bodies(aioclient_mock)) == 2
 
 
 async def test_reports_mode_and_limit_every_15_seconds(

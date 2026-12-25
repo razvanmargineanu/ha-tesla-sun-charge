@@ -245,7 +245,7 @@ charging:
    every 15 seconds). The integration applies it: a new mode like the **Charge mode** select, a new charge
    limit as a command to the car (also while **Control cars** is off). Packwatch never connects
    to Home Assistant, and a change that is not picked up within two minutes is dropped there, so
-   nothing old is applied after an outage. While it is off, nothing about the mode is sent.
+   nothing old is applied after an outage. While it is off, the mode and limit are still reported every 15 seconds, marked read-only, so Packwatch knows Sun Charge runs the car and avoids conflicting schedules; nothing from Packwatch is applied.
 
 ## Settings explained
 

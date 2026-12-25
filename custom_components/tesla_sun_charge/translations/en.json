@@ -163,7 +163,7 @@
             "car_battery_capacity": "Optional. Used later for charging targets.",
             "packwatch_url": "Optional. Base URL of your Packwatch server to push live solar, home battery and grid splits while charging.",
             "packwatch_token": "Optional. Per-car Packwatch webhook token (starts with pw_), generated in Packwatch under Settings → Solar & Home Energy Webhook.",
-            "packwatch_control": "Optional. Shows this car’s charge mode and charge limit in Packwatch and applies the changes you make there, within about 15 seconds. A new charge limit is sent to the car. Needs the Packwatch URL and token."
+            "packwatch_control": "Optional. Lets Packwatch (for example Trip Planner) switch this car’s charge mode or charge limit, within about a second. While off, the mode is still reported read-only so Packwatch avoids conflicting schedules. Needs the Packwatch URL and token."
           }
         },
         "reconfigure": {
@@ -187,7 +187,7 @@
             "car_battery_capacity": "Optional. Used later for charging targets.",
             "packwatch_url": "Optional. Base URL of your Packwatch server to push live solar, home battery and grid splits while charging. Clear both fields to disable.",
             "packwatch_token": "Optional. Per-car Packwatch webhook token (starts with pw_), generated in Packwatch under Settings → Solar & Home Energy Webhook. Clear both fields to disable.",
-            "packwatch_control": "Optional. Shows this car’s charge mode and charge limit in Packwatch and applies the changes you make there, within about 15 seconds. A new charge limit is sent to the car. Needs the Packwatch URL and token."
+            "packwatch_control": "Optional. Lets Packwatch (for example Trip Planner) switch this car’s charge mode or charge limit, within about a second. While off, the mode is still reported read-only so Packwatch avoids conflicting schedules. Needs the Packwatch URL and token."
           }
         },
         "priority": {

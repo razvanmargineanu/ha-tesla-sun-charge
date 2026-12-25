@@ -328,6 +328,10 @@ class PackwatchControlState:
         self.last_error = result.error_message or "Request failed"
         self.consecutive_failures += 1
         delay = min(BACKOFF_BASE_SECONDS * (2 ** (self.consecutive_failures - 1)), BACKOFF_MAX_SECONDS)
+        if not self.enabled and result.http_status in (404, 405):
+            # Older Packwatch without charge control: back off quietly while remote control is off.
+            self.next_retry_after = now + timedelta(seconds=BACKOFF_MAX_SECONDS)
+            return False
         self.next_retry_after = now + timedelta(seconds=delay)
         return self.consecutive_failures == 1 or self.consecutive_failures % 5 == 0
 
@@ -336,15 +340,17 @@ def build_control_payload(
     mode: str,
     *,
     charge_limit: float | None = None,
+    remote_control: bool = True,
     control_enabled: bool | None = None,
     answer: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build the Packwatch /charge-control/sync JSON payload.
 
-    Sent only for cars whose owner allowed changes from Packwatch, so
-    `remote_control` is always true.
+    `remote_control` is false for a car whose owner did not allow changes from
+    Packwatch: its mode is then reported read-only, so Packwatch knows Sun Charge
+    runs it and avoids conflicting schedules.
     """
-    payload: dict[str, Any] = {"mode": mode, "remote_control": True}
+    payload: dict[str, Any] = {"mode": mode, "remote_control": bool(remote_control)}
     if charge_limit is not None and math.isfinite(charge_limit) and 0 <= charge_limit <= 100:
         payload["charge_limit"] = round(charge_limit)
     if control_enabled is not None:
